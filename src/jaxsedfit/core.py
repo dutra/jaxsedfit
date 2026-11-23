@@ -2885,6 +2885,11 @@ class JAXSEDFit:
             getattr(self.context, "data_mask", np.ones(fluxes.shape, dtype=bool)),
             dtype=bool,
         )
+        # Bands left out by likelihood.exclude_photometry_below_rest_wavelength are
+        # still shown (marked as not fitted), so they count as usable here.
+        from .filters import rest_excluded_photometry
+
+        data_mask = data_mask | rest_excluded_photometry(self.context, data_mask.shape)
         sizes = {filter_names.size, methods.size, fluxes.size, errors.size, data_mask.size}
         if len(sizes) != 1:
             raise ValueError("Photometry metadata and model-context arrays must have matching lengths.")
@@ -2924,6 +2929,16 @@ class JAXSEDFit:
             np.asarray(magnitudes, dtype=float),
             np.asarray(magnitude_errors, dtype=float),
         )
+
+    def _sdss_psf_excluded_bands(self, bands) -> list[str]:
+        """Return the SDSS PSF bands the rest-frame exclusion left out of the fit."""
+        from .filters import rest_excluded_photometry
+
+        photometry = getattr(self.config, "photometry", None)
+        names = np.asarray(getattr(photometry, "filter_names", []) or [], dtype=object)
+        excluded = rest_excluded_photometry(self.context, names.shape)
+        dropped = {str(name) for name, flag in zip(names, excluded) if flag}
+        return [band for band in bands if f"{band}_sdss" in dropped]
 
     def plot_spectrum(
         self,
@@ -3291,6 +3306,7 @@ class JAXSEDFit:
         plotter.psf_bands = psf_bands
         plotter.psf_mags = psf_mags
         plotter.psf_mag_errs = psf_mag_errs
+        plotter.psf_excluded_bands = self._sdss_psf_excluded_bands(psf_bands)
         plotter.psf_model = np.array([])
         plotter.host_psf = np.array([])
         plotter.scale_psf = 1.0

@@ -229,12 +229,15 @@ Rest-frame exclusion of bands, off by default:
 
    .. math::
 
-      f_b = \frac{\int_{\lambda < \lambda_{\rm cut}(1+z)} T_b(\lambda)\,\lambda^{-1}\,d\lambda}
-                 {\int T_b(\lambda)\,\lambda^{-1}\,d\lambda},
+      f_b = \frac{\int_{\lambda < \lambda_{\rm cut}(1+z)} T_b(\lambda)\,\lambda^{-2}\,d\lambda}
+                 {\int T_b(\lambda)\,\lambda^{-2}\,d\lambda},
 
    exceeds ``exclude_photometry_max_fraction_below`` (default 0.5). :math:`T_b` is the
-   energy-counting transmission, so :math:`f_b` is the share of the band flux of a
-   flat-:math:`f_\nu` source that comes from below the cut. Excluded bands are
+   energy-counting transmission. The model band flux is
+   :math:`\langle f_\lambda\rangle = \int f_\lambda T_b\,d\lambda / \int T_b\,d\lambda`,
+   converted to :math:`f_\nu` at the pivot wavelength, so :math:`f_b` is exactly the
+   share of the band flux of a flat-:math:`f_\nu` source
+   (:math:`f_\lambda \propto \lambda^{-2}`) that comes from below the cut. Excluded bands are
    dropped as detections and as upper limits; their model fluxes are still
    predicted. ``ModelContext.photometry_rest_fraction_below`` and
    ``photometry_rest_excluded`` record :math:`f_b` and the decision. The cut needs a
@@ -242,8 +245,9 @@ Rest-frame exclusion of bands, off by default:
    (Meiksin 2006 Lyman series and continuum) to every component, so below the
    Lyman limit it predicts the sightline average, while the transmission of a
    single sightline there varies strongly with the Lyman-limit systems along it.
-   With the default 0.5 the GALEX FUV band is excluded at :math:`z > 0.67`, NUV at
-   :math:`z > 1.53` and SDSS :math:`u` at :math:`z > 2.92`.
+   With the default 0.5 the GALEX FUV band is excluded at :math:`z > 0.665`, NUV at
+   :math:`z > 1.487` and SDSS :math:`u` at :math:`z > 2.902` (:math:`u` starts to
+   straddle the limit at :math:`z = 2.27`).
 
 Spectral likelihood
 -------------------

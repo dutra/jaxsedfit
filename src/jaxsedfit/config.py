@@ -535,9 +535,10 @@ class LikelihoodConfig:
     # photometric likelihood and of every photometric chi-square (stored and
     # reference, and their n_eff counts) when more than
     # ``exclude_photometry_max_fraction_below`` of its response lies at rest
-    # wavelengths below lambda_cut. The response weight is T(lambda)/lambda per
+    # wavelengths below lambda_cut. The response weight is T(lambda)/lambda**2 per
     # unit observed wavelength, with T the energy-counting transmission, i.e. the
-    # fraction of the band flux of a flat-f_nu source; see
+    # fraction of the band flux of a flat-f_nu source in jaxsedfit's own band
+    # projection; see
     # :func:`jaxsedfit.filters.filter_fraction_below`. The model fluxes of an
     # excluded band are still predicted. Needs a fixed redshift.
     exclude_photometry_below_rest_wavelength: float | None = None

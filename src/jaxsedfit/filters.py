@@ -95,10 +95,12 @@ def filter_effective_wavelength(wave: Sequence[float], transmission: Sequence[fl
 def filter_fraction_below(wave: Sequence[float], transmission: Sequence[float], wavelength_cut: float) -> float:
     """Return the fraction of a band's response at wavelengths below a cut.
 
-    The weight per unit wavelength is ``T(lambda) / lambda`` with ``T`` the
-    energy-counting transmission (the weight of the photon-counting AB band
-    flux density), so the result is the fraction of the band flux of a source
-    with flat ``f_nu`` that comes from ``lambda < wavelength_cut``. The curve is
+    The weight per unit wavelength is ``T(lambda) / lambda**2`` with ``T`` the
+    energy-counting transmission. jaxsedfit's band flux is
+    ``<f_lambda> = int f_lambda T dlambda / int T dlambda`` converted to f_nu at
+    the pivot wavelength, so for a source with flat ``f_nu``
+    (``f_lambda ∝ lambda**-2``) this weight gives exactly the fraction of the
+    band flux that comes from ``lambda < wavelength_cut``. The curve is
     integrated with the trapezoid rule, splitting the interval that contains
     the cut at the linearly interpolated transmission.
 
@@ -117,7 +119,7 @@ def filter_fraction_below(wave: Sequence[float], transmission: Sequence[float], 
         Fraction in [0, 1]; NaN when the curve has no positive response.
     """
     wave_arr = np.asarray(wave, dtype=float)
-    weight = np.clip(np.asarray(transmission, dtype=float), 0.0, None) / np.maximum(wave_arr, 1.0e-30)
+    weight = np.clip(np.asarray(transmission, dtype=float), 0.0, None) / np.maximum(wave_arr, 1.0e-30) ** 2
     total = float(np.trapezoid(weight, wave_arr))
     if not (np.isfinite(total) and total > 0.0):
         return float("nan")

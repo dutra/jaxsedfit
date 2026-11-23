@@ -441,13 +441,15 @@ def synthetic_photometry_for_plot(fitter, model_attr='model_total'):
         np.asarray(yerr_rf, dtype=float),
     )
 
-def observed_photometry_for_plot(fitter):
+def observed_photometry_for_plot(fitter, *, return_bands=False):
     """Return rest-frame observed PSF photometry points for plotting, if available.
 
     Parameters
     ----------
     fitter : JAXQSOFit
         Fitted object containing PSF photometry metadata.
+    return_bands : bool, optional
+        Also return the band name of each point, as a fifth element.
     """
     if not bool(getattr(fitter, 'use_psf_phot', False)):
         return None
@@ -465,6 +467,7 @@ def observed_photometry_for_plot(fitter):
     if not np.any(valid):
         return None
 
+    kept_bands = [band for band, flag in zip(bands, valid) if flag]
     mags = mags[valid]
     mag_errs = mag_errs[valid]
     eff_wave_obs = eff_wave_obs[phot_valid[filter_valid]]
@@ -476,12 +479,13 @@ def observed_photometry_for_plot(fitter):
     flam_band_rf = flam_band_obs * (1.0 + z)
     flam_band_rf_err = flam_band_rf * (0.4 * np.log(10.0) * mag_errs)
 
-    return (
+    points = (
         eff_wave_obs / (1.0 + z),
         half_width_obs / (1.0 + z),
         flam_band_rf,
         flam_band_rf_err,
     )
+    return (*points, kept_bands) if return_bands else points
 
 
 def plot_trace(
@@ -988,26 +992,51 @@ def plot_fig(fitter, save_fig_path=None, broad_fwhm=1200, plot_legend=True, ylim
                 rasterized=True,
             )
 
-    obs_phot_points = observed_photometry_for_plot(fitter)
+    obs_phot_points = observed_photometry_for_plot(fitter, return_bands=True)
     if obs_phot_points is not None:
-        phot_x, phot_xerr, phot_y, phot_yerr = obs_phot_points
-        ax.errorbar(
-            phot_x,
-            phot_y,
-            yerr=phot_yerr,
-            xerr=phot_xerr,
-            fmt='s',
-            ms=7,
-            color='black',
-            mfc='white',
-            mec='black',
-            mew=0.8,
-            elinewidth=1.0,
-            capsize=3,
-            alpha=0.95,
-            zorder=8,
-            label='PSF photometry',
-        )
+        phot_x, phot_xerr, phot_y, phot_yerr, phot_bands = obs_phot_points
+        # Bands left out of the fit by the rest-frame exclusion: drawn grey.
+        excluded_bands = set(getattr(fitter, 'psf_excluded_bands', []) or [])
+        not_fitted = np.asarray([band in excluded_bands for band in phot_bands], dtype=bool)
+        if np.any(not_fitted):
+            ax.errorbar(
+                phot_x[not_fitted],
+                phot_y[not_fitted],
+                yerr=phot_yerr[not_fitted],
+                xerr=phot_xerr[not_fitted],
+                fmt='s',
+                ms=7,
+                color='0.55',
+                mfc='white',
+                mec='0.55',
+                mew=0.8,
+                elinewidth=1.0,
+                capsize=3,
+                ls='none',
+                alpha=0.95,
+                zorder=8,
+                label='PSF photometry (not fitted)',
+            )
+            phot_x, phot_xerr = phot_x[~not_fitted], phot_xerr[~not_fitted]
+            phot_y, phot_yerr = phot_y[~not_fitted], phot_yerr[~not_fitted]
+        if np.size(phot_x):
+            ax.errorbar(
+                phot_x,
+                phot_y,
+                yerr=phot_yerr,
+                xerr=phot_xerr,
+                fmt='s',
+                ms=7,
+                color='black',
+                mfc='white',
+                mec='black',
+                mew=0.8,
+                elinewidth=1.0,
+                capsize=3,
+                alpha=0.95,
+                zorder=8,
+                label='PSF photometry',
+            )
 
     syn_phot_points = synthetic_photometry_for_plot(
         fitter,

@@ -126,15 +126,43 @@ def _edge_fraction():
 # --------------------------------------------------------------------- fraction
 
 
-def test_fraction_below_matches_flat_fnu_weighting():
+def test_fraction_below_is_the_flat_fnu_share_of_the_model_band_flux(_fake_ssp):
+    """Compare with the fitter's own band projection of a truncated flat-f_nu source."""
+    from jaxsedfit.model import _project_fnu_mjy_filter_curves
+
+    names = ["FUV_galex", "NUV_galex", "u_sdss", "g_sdss"]
+    redshift = 2.6
+    cfg = _cfg(redshift=redshift)
+    cfg.photometry = PhotometryData(filter_names=names, fluxes=[1.0] * 4, errors=[0.1] * 4)
+    # The real curves resampled finely, so the stepped source below is resolved.
+    curves = []
+    for name in names:
+        native = load_filter_curve(name)
+        fine = np.linspace(native.wave[0], native.wave[-1], 20001)
+        curves.append(FilterCurve(name=name, wave=fine, transmission=np.interp(fine, native.wave, native.transmission)))
+    cfg.filters = FilterSet(curves=curves)
+    context = build_model_context(cfg)
+    wave = np.asarray(context.packed_filter_curves_jax.wave)
+    total = np.asarray(_project_fnu_mjy_filter_curves(context, wave, np.ones_like(wave)))
+    # A flat f_nu source projects to itself: the band flux is the f_nu value.
+    np.testing.assert_allclose(total, 1.0, rtol=1e-6)
+    for rest_cut in (400.0, 500.0, 700.0, 912.0, 1000.0):
+        cut = rest_cut * (1.0 + redshift)
+        below = np.asarray(
+            _project_fnu_mjy_filter_curves(context, wave, (wave < cut).astype(float))
+        ) / total
+        fraction = [filter_fraction_below(f.wave, f.native_transmission, cut) for f in context.filters]
+        np.testing.assert_allclose(fraction, below, atol=2e-4)
+    assert filter_fraction_below(wave[0], np.ones_like(wave[0]), 1.0) == 0.0
+    assert filter_fraction_below(wave[0], np.ones_like(wave[0]), 1.0e6) == 1.0
+    assert np.isnan(filter_fraction_below(wave[0], np.zeros_like(wave[0]), 2500.0))
+
+
+def test_fraction_below_flat_response_closed_form():
     wave = np.linspace(2000.0, 4000.0, 20001)
-    trans = np.ones_like(wave)
-    # Weight 1/lambda on a flat response: ln(cut/a) / ln(b/a).
-    expected = np.log(2500.0 / 2000.0) / np.log(2.0)
-    assert filter_fraction_below(wave, trans, 2500.0) == pytest.approx(expected, rel=1e-6)
-    assert filter_fraction_below(wave, trans, 1000.0) == 0.0
-    assert filter_fraction_below(wave, trans, 9000.0) == 1.0
-    assert np.isnan(filter_fraction_below(wave, np.zeros_like(wave), 2500.0))
+    # Weight 1/lambda**2 on a flat response: (1/a - 1/cut) / (1/a - 1/b).
+    expected = (1 / 2000.0 - 1 / 2500.0) / (1 / 2000.0 - 1 / 4000.0)
+    assert filter_fraction_below(wave, np.ones_like(wave), 2500.0) == pytest.approx(expected, rel=1e-6)
 
 
 def test_straddling_triangle_band_weights_its_blue_half_more():
@@ -283,3 +311,41 @@ def test_config_round_trip_and_old_mappings():
     restored_old = fit_config_from_mapping(old)
     assert restored_old.likelihood.exclude_photometry_below_rest_wavelength is None
     assert restored_old.likelihood.exclude_photometry_max_fraction_below == 0.5
+
+
+# ------------------------------------------------------------ spectrum figure
+
+
+def test_spectrum_figure_keeps_excluded_psf_band_marked_as_not_fitted():
+    from jaxsedfit import JAXSEDFit
+    from jaxsedfit.spectral_plotting import observed_photometry_for_plot
+
+    fitter = JAXSEDFit.__new__(JAXSEDFit)
+    names = [f"{band}_sdss" for band in "ugriz"]
+    fitter.config = SimpleNamespace(
+        photometry=SimpleNamespace(filter_names=names, photometry_method=["psf"] * 5)
+    )
+    excluded = np.array([True, False, False, False, False])
+    fitter.context = SimpleNamespace(
+        fluxes=np.full(5, 0.05),
+        errors=np.full(5, 0.005),
+        # The exclusion clears data_mask; the band must still be shown.
+        data_mask=~excluded,
+        photometry_rest_excluded=excluded,
+    )
+    bands, mags, _ = fitter._sdss_psf_photometry_for_spectral_plot()
+    assert bands == list("ugriz")
+    assert fitter._sdss_psf_excluded_bands(bands) == ["u"]
+    # Without the exclusion nothing changes: a band absent from data_mask is not shown.
+    fitter.context = SimpleNamespace(
+        fluxes=np.full(5, 0.05), errors=np.full(5, 0.005), data_mask=~excluded
+    )
+    assert fitter._sdss_psf_photometry_for_spectral_plot()[0] == list("griz")
+    assert fitter._sdss_psf_excluded_bands(list("griz")) == []
+
+    plotter = SimpleNamespace(
+        use_psf_phot=True, psf_bands=list("ugriz"), psf_mags=mags, psf_mag_errs=np.full(5, 0.1), z=2.5
+    )
+    points = observed_photometry_for_plot(plotter, return_bands=True)
+    assert points[-1] == list("ugriz")
+    assert len(observed_photometry_for_plot(plotter)) == 4
