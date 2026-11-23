@@ -27,7 +27,7 @@ from astropy.io import fits
 from tqdm.auto import tqdm
 
 from .config import AGNConfig, EmissionLineTemplate, FeIITemplate, FilterCurve, FilterSet, FitConfig, InferenceConfig, Observation, PhotometryData
-from .filters import _package_resource_path
+from .filters import _package_resource_path, rest_excluded_photometry
 from .mplstyle import use_style
 
 CHIMERA_FILTER_NAMES = (
@@ -549,6 +549,7 @@ def _reduced_chi2_for_fit(fitter: Any) -> float:
     total_variance = np.nan_to_num(obs_variance + sys_variance + var_variance, nan=1.0e30, posinf=1.0e30, neginf=1.0e30)
     sigma = np.sqrt(np.clip(total_variance, 1e-30, 1.0e60))
     valid = np.isfinite(pred_fluxes) & np.isfinite(obs_fluxes) & np.isfinite(sigma) & (sigma > 0.0) & (~upper_limits)
+    valid &= ~rest_excluded_photometry(fitter.context, valid.shape)
     if not np.any(valid):
         return float("nan")
     chi2 = np.sum(((obs_fluxes[valid] - pred_fluxes[valid]) / sigma[valid]) ** 2)

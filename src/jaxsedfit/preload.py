@@ -31,6 +31,7 @@ from .config import EmissionLineTemplate, FeIITemplate, FilterCurve, FitConfig, 
 from .filters import (
     _package_resource_path,
     filter_effective_wavelength,
+    filter_fraction_below,
     load_filter_curve,
     normalize_filter_curve,
     resolve_filter_name,
@@ -333,6 +334,11 @@ class ModelContext:
     # With agn.line_activation_rest: this object's (init, min, max) tied-line group
     # amplitudes, which replace the placeholders left in the shared line table.
     spec_line_amp_groups: np.ndarray = field(default_factory=lambda: np.zeros((3, 0)))
+    # likelihood.exclude_photometry_below_rest_wavelength: per band, the fraction of the
+    # response below the rest-frame cut (NaN when the exclusion is off) and whether the
+    # band was left out of the likelihood and chi-square statistics (all False when off).
+    photometry_rest_fraction_below: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    photometry_rest_excluded: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
 
 
 _SFD_QUERY_CACHE: dict[str, Any] = {}
@@ -2154,6 +2160,50 @@ def spectral_coverage_rest(spec_wave, spec_mask, redshift: float, margin_kms: fl
     return (rest_min * (1.0 - margin), rest_max * (1.0 + margin))
 
 
+def rest_frame_photometry_exclusion(
+    filters: Sequence[LoadedFilter],
+    *,
+    redshift: float,
+    rest_wavelength: float | None,
+    max_fraction_below: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return which bands lie below a rest-frame wavelength cut.
+
+    A band is excluded when the fraction of its response at observed
+    wavelengths below ``rest_wavelength * (1 + redshift)`` exceeds
+    ``max_fraction_below`` (see :func:`jaxsedfit.filters.filter_fraction_below`
+    for the weighting). A curve without positive response is never excluded.
+
+    Parameters
+    ----------
+    filters : sequence of LoadedFilter
+        Prepared filters; their native ``wave`` / ``native_transmission`` are used.
+    redshift : float
+        Fixed source redshift.
+    rest_wavelength : float or None
+        Rest-frame cut in Angstrom; None disables the exclusion.
+    max_fraction_below : float
+        Largest fraction below the cut that keeps a band.
+
+    Returns
+    -------
+    fraction_below : numpy.ndarray
+        Fraction below the cut per band (NaN when disabled), shape (n_filters,).
+    excluded : numpy.ndarray
+        Boolean exclusion flag per band (all False when disabled), shape (n_filters,).
+    """
+    n_filters = len(filters)
+    if rest_wavelength is None:
+        return np.full(n_filters, np.nan, dtype=float), np.zeros(n_filters, dtype=bool)
+    observed_cut = float(rest_wavelength) * (1.0 + float(redshift))
+    fraction_below = np.asarray(
+        [filter_fraction_below(f.wave, f.native_transmission, observed_cut) for f in filters],
+        dtype=float,
+    )
+    excluded = np.isfinite(fraction_below) & (fraction_below > float(max_fraction_below))
+    return fraction_below, excluded
+
+
 def build_model_context(cfg: FitConfig, spec_pad_to: Sequence[int] | None = None) -> ModelContext:
     """Construct the static context consumed by the jaxsedfit NumPyro model.
 
@@ -2350,6 +2400,18 @@ def build_model_context(cfg: FitConfig, spec_pad_to: Sequence[int] | None = None
     packed_filters = _pack_loaded_filters(loaded_filters)
     packed_filters_jax = _pack_loaded_filters_jax(packed_filters)
     packed_filter_curves_jax = _pack_filter_curves_jax(loaded_filters)
+    photometry_rest_fraction_below, photometry_rest_excluded = rest_frame_photometry_exclusion(
+        loaded_filters,
+        redshift=cfg.observation.redshift,
+        rest_wavelength=cfg.likelihood.exclude_photometry_below_rest_wavelength,
+        max_fraction_below=cfg.likelihood.exclude_photometry_max_fraction_below,
+    )
+    if np.any(photometry_rest_excluded):
+        # Excluded bands leave the likelihood and the chi-square statistics, as
+        # detections and as upper limits; their model fluxes are still predicted.
+        data_mask = data_mask & ~photometry_rest_excluded
+        upper_limits = upper_limits & ~photometry_rest_excluded
+        positive_detected_mask = positive_detected_mask & ~photometry_rest_excluded
     igm_cache_jax = _build_igm_cache_jax(rest_wave)
     templates = _load_templates(cfg)
     nebular_templates_jax = _load_nebular_templates_jax(bool(cfg.galaxy.fit_host and cfg.nebular.enabled))
@@ -2493,6 +2555,8 @@ def build_model_context(cfg: FitConfig, spec_pad_to: Sequence[int] | None = None
         upper_limits=upper_limits,
         data_mask=data_mask,
         positive_detected_mask=positive_detected_mask,
+        photometry_rest_fraction_below=photometry_rest_fraction_below,
+        photometry_rest_excluded=photometry_rest_excluded,
         effective_spatial_scale_arcsec=np.asarray(effective_spatial_scale_arcsec, dtype=float),
         photometry_total_capture=np.asarray(photometry_total_capture, dtype=bool),
         spec_wave_obs=np.asarray(spec_wave_obs, dtype=float),

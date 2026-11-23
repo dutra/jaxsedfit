@@ -530,6 +530,40 @@ class LikelihoodConfig:
     reference_agn_floor: float = 0.15
     fit_spectrum_scale: bool | None = None
     spectrum_scale_prior_sigma_dex: float = 0.1
+    # Rest-frame exclusion of photometry (off by default). With a wavelength
+    # lambda_cut in Angstrom (912 for the Lyman limit), a band is left out of the
+    # photometric likelihood and of every photometric chi-square (stored and
+    # reference, and their n_eff counts) when more than
+    # ``exclude_photometry_max_fraction_below`` of its response lies at rest
+    # wavelengths below lambda_cut. The response weight is T(lambda)/lambda per
+    # unit observed wavelength, with T the energy-counting transmission, i.e. the
+    # fraction of the band flux of a flat-f_nu source; see
+    # :func:`jaxsedfit.filters.filter_fraction_below`. The model fluxes of an
+    # excluded band are still predicted. Needs a fixed redshift.
+    exclude_photometry_below_rest_wavelength: float | None = None
+    exclude_photometry_max_fraction_below: float = 0.5
+
+    def validate(self, *, redshift_is_fixed: bool = True) -> None:
+        """Validate the rest-frame photometry exclusion settings."""
+        cut = self.exclude_photometry_below_rest_wavelength
+        fraction = float(self.exclude_photometry_max_fraction_below)
+        if not (np.isfinite(fraction) and 0.0 <= fraction < 1.0):
+            raise ValueError("likelihood.exclude_photometry_max_fraction_below must lie in [0, 1).")
+        if cut is None:
+            return
+        cut = float(cut)
+        if not (np.isfinite(cut) and cut > 0.0):
+            raise ValueError(
+                "likelihood.exclude_photometry_below_rest_wavelength must be None or a "
+                "positive finite rest wavelength in Angstrom."
+            )
+        if not redshift_is_fixed:
+            raise ValueError(
+                "likelihood.exclude_photometry_below_rest_wavelength needs a fixed "
+                "redshift (observation.redshift_mode='fixed'): the excluded bands "
+                "depend on the redshift."
+            )
+        self.exclude_photometry_below_rest_wavelength = cut
 
 @dataclass
 class InferenceConfig:
@@ -1099,6 +1133,7 @@ class FitConfig:
         self.galaxy.validate()
         self.nebular.validate()
         self.agn.validate()
+        self.likelihood.validate(redshift_is_fixed=not self.observation.fits_redshift)
         for spectrum in self.spectroscopy_list:
             spectrum.validate()
         if self.photometry is None and not self.spectroscopy_list:

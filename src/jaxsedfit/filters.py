@@ -92,6 +92,59 @@ def filter_effective_wavelength(wave: Sequence[float], transmission: Sequence[fl
     return float(np.sqrt(numerator / denominator))
 
 
+def filter_fraction_below(wave: Sequence[float], transmission: Sequence[float], wavelength_cut: float) -> float:
+    """Return the fraction of a band's response at wavelengths below a cut.
+
+    The weight per unit wavelength is ``T(lambda) / lambda`` with ``T`` the
+    energy-counting transmission (the weight of the photon-counting AB band
+    flux density), so the result is the fraction of the band flux of a source
+    with flat ``f_nu`` that comes from ``lambda < wavelength_cut``. The curve is
+    integrated with the trapezoid rule, splitting the interval that contains
+    the cut at the linearly interpolated transmission.
+
+    Parameters
+    ----------
+    wave : Sequence[float]
+        Filter wavelength samples in Angstrom, increasing.
+    transmission : Sequence[float]
+        Energy-counting transmission at ``wave``.
+    wavelength_cut : float
+        Cut wavelength in the same frame as ``wave`` (Angstrom).
+
+    Returns
+    -------
+    float
+        Fraction in [0, 1]; NaN when the curve has no positive response.
+    """
+    wave_arr = np.asarray(wave, dtype=float)
+    weight = np.clip(np.asarray(transmission, dtype=float), 0.0, None) / np.maximum(wave_arr, 1.0e-30)
+    total = float(np.trapezoid(weight, wave_arr))
+    if not (np.isfinite(total) and total > 0.0):
+        return float("nan")
+    cut = float(wavelength_cut)
+    if cut <= wave_arr[0]:
+        return 0.0
+    if cut >= wave_arr[-1]:
+        return 1.0
+    below = wave_arr < cut
+    part_wave = np.append(wave_arr[below], cut)
+    part_weight = np.append(weight[below], np.interp(cut, wave_arr, weight))
+    return float(np.clip(np.trapezoid(part_weight, part_wave) / total, 0.0, 1.0))
+
+
+def rest_excluded_photometry(context, shape) -> np.ndarray:
+    """Return the per-band rest-frame exclusion flags of a model context.
+
+    ``ModelContext.photometry_rest_excluded`` (set by
+    ``likelihood.exclude_photometry_below_rest_wavelength``) when it matches
+    ``shape``, else all False (contexts built before the option existed).
+    """
+    excluded = np.asarray(getattr(context, "photometry_rest_excluded", np.zeros(0, dtype=bool)), dtype=bool)
+    if excluded.shape != np.zeros(shape, dtype=bool).shape:
+        return np.zeros(shape, dtype=bool)
+    return excluded
+
+
 def normalize_filter_curve(curve: FilterCurve, name: str | None = None) -> FilterCurve:
     """Return a sorted, unique, non-negative filter curve.
 

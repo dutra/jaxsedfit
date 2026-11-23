@@ -215,7 +215,35 @@ Optional terms, off by default:
 
 ``lyman_break_uncertainty``
    Gives bands with a rest-frame pivot below 1500 Å a variance of
-   :math:`(10^8 F_b)^2`, which removes them from the fit.
+   :math:`(10^8 F_b)^2`, which removes them from the fit. They still count in the
+   chi-square ``n_eff`` (with a residual near zero), so the reduced chi-square falls.
+
+Rest-frame exclusion of bands, off by default:
+
+``exclude_photometry_below_rest_wavelength`` and ``exclude_photometry_max_fraction_below``
+   With a rest wavelength :math:`\lambda_{\rm cut}` in Å (912 for the Lyman limit), a
+   band is left out of the photometric likelihood and of every photometric
+   chi-square (``sed_chi2``, ``sed_chi2_ref``, their reduced forms, ``sed_n_eff``
+   and the joint sums) when the fraction of its response below
+   :math:`\lambda_{\rm cut}(1+z)`,
+
+   .. math::
+
+      f_b = \frac{\int_{\lambda < \lambda_{\rm cut}(1+z)} T_b(\lambda)\,\lambda^{-1}\,d\lambda}
+                 {\int T_b(\lambda)\,\lambda^{-1}\,d\lambda},
+
+   exceeds ``exclude_photometry_max_fraction_below`` (default 0.5). :math:`T_b` is the
+   energy-counting transmission, so :math:`f_b` is the share of the band flux of a
+   flat-:math:`f_\nu` source that comes from below the cut. Excluded bands are
+   dropped as detections and as upper limits; their model fluxes are still
+   predicted. ``ModelContext.photometry_rest_fraction_below`` and
+   ``photometry_rest_excluded`` record :math:`f_b` and the decision. The cut needs a
+   fixed redshift. The model applies the mean IGM transmission of CIGALE
+   (Meiksin 2006 Lyman series and continuum) to every component, so below the
+   Lyman limit it predicts the sightline average, while the transmission of a
+   single sightline there varies strongly with the Lyman-limit systems along it.
+   With the default 0.5 the GALEX FUV band is excluded at :math:`z > 0.67`, NUV at
+   :math:`z > 1.53` and SDSS :math:`u` at :math:`z > 2.92`.
 
 Spectral likelihood
 -------------------
