@@ -11,6 +11,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
+from .filters import rest_excluded_photometry
 from .mplstyle import use_style
 
 
@@ -957,10 +958,11 @@ def plot_fit_sed(
                 )
                 spectrum_label = "_nolegend_"
 
+        rest_excluded = rest_excluded_photometry(fitter.context, obs_flux.shape)
         ax_sed.errorbar(
-            phot_wave,
-            obs_flux,
-            yerr=obs_err,
+            phot_wave[~rest_excluded],
+            obs_flux[~rest_excluded],
+            yerr=obs_err[~rest_excluded],
             fmt="o",
             color=PLOT_COLORS["data"],
             ms=5,
@@ -968,6 +970,20 @@ def plot_fit_sed(
             label="Observed photometry",
             zorder=7,
         )
+        if np.any(rest_excluded):
+            # Bands left out of the likelihood by the rest-frame exclusion.
+            ax_sed.errorbar(
+                phot_wave[rest_excluded],
+                obs_flux[rest_excluded],
+                yerr=obs_err[rest_excluded],
+                fmt="o",
+                mfc="none",
+                color=PLOT_COLORS["data"],
+                ms=5,
+                capsize=2,
+                label="Excluded photometry (not fitted)",
+                zorder=7,
+            )
         ax_sed.scatter(phot_wave, model_flux, color=PLOT_COLORS["model"], marker="s", s=28, label="Model photometry", zorder=6)
         band_annotations = []
         if annotate_band_names:
@@ -1000,6 +1016,7 @@ def plot_fit_sed(
             eff_sigma = np.sqrt(np.clip(eff_variance, 1e-30, 1.0e60))
             upper_limits = np.asarray(getattr(fitter.context, "upper_limits", np.zeros_like(obs_flux, dtype=bool)), dtype=bool)
             finite_chi2 = np.isfinite(obs_flux) & np.isfinite(model_flux) & np.isfinite(eff_sigma) & (eff_sigma > 0.0) & (~upper_limits)
+            finite_chi2 &= ~rest_excluded_photometry(fitter.context, finite_chi2.shape)
             resid = _standardized_residuals(obs_flux, model_flux, eff_sigma)
             resid = np.where(finite_chi2, resid, np.nan)
             ax_resid.errorbar(
