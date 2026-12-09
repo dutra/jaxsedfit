@@ -726,6 +726,18 @@ class InferenceConfig:
     # instead of compiling the gradient inside its loops: much less compile time and
     # memory for large (joint) models, for a few percent slower sampling.
     nuts_gradient_callback: bool = True
+    # Sampler pilot options (all off by default; the default NUTS run is unchanged).
+    # nuts_laplace_mass: use the inverse Hessian of the NUTS potential at the MAP
+    #   (eigenvalues floored at 1, as in the Laplace draws) as a fixed dense inverse
+    #   mass matrix; only the step size is adapted during warmup.
+    # nuts_laplace_init: start each chain at an independent draw from that Gaussian
+    #   instead of all chains at the MAP.
+    # nuts_kernel: "nuts" (default) or "hmc" (static trajectory length
+    #   ``hmc_trajectory_length`` in the mass-matrix metric).
+    nuts_laplace_mass: bool = False
+    nuts_laplace_init: bool = False
+    nuts_kernel: str = "nuts"
+    hmc_trajectory_length: float | None = None
     svi_steps: int = 2000
     svi_learning_rate: float | None = None
     svi_num_particles: int = 4

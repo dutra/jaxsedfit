@@ -25,6 +25,7 @@ from numpyro.handlers import (
     trace as trace_handler,
 )
 from numpyro.infer import (
+    HMC,
     MCMC,
     NUTS,
     Predictive,
@@ -178,6 +179,86 @@ def _prepare_nuts_reparameterization(
             )
             transformed_init.pop(name, None)
     return wrapped_model, transformed_init, replacements
+
+
+def _nuts_laplace_metric(model, init_values, *, seed, num_chains, draw_inits):
+    """Laplace Gaussian of ``model`` (the NUTS model) at the MAP, in NUTS coordinates.
+
+    The Hessian of NumPyro's potential (the negative log posterior in the sampler's
+    own unconstrained coordinates, including the exact NUTS reparameterizations) is
+    taken by central differences of the gradient at the MAP point. Eigenvalues below
+    one are raised to one, as in :func:`laplace_draws`. Returns the covariance (the
+    inverse Hessian) as a dense inverse mass matrix in NumPyro's flattening order of
+    the unconstrained parameters, and optionally one Gaussian draw per chain as
+    initial unconstrained values (a draw with a non-finite potential is redrawn, up to
+    50 times, before falling back to the MAP).
+    """
+    import time
+
+    from jax.flatten_util import ravel_pytree
+
+    start = time.time()
+    model_info = initialize_model(
+        jax.random.PRNGKey(int(seed)),
+        model,
+        init_strategy=init_to_value(values=init_values),
+    )
+    z_map = model_info.param_info.z
+    flat_map, unravel = ravel_pytree(z_map)
+    flat_map = jnp.asarray(flat_map, dtype=jnp.float64)
+
+    def potential_flat(flat):
+        return model_info.potential_fn(unravel(flat))
+
+    value_fn = jax.jit(potential_flat)
+    grad_fn = jax.jit(jax.grad(potential_flat))
+    dimension = int(flat_map.size)
+    steps = 1e-5 * np.maximum(1.0, np.abs(np.asarray(flat_map)))
+    hessian = np.zeros((dimension, dimension))
+    for i in range(dimension):
+        shift = np.zeros(dimension)
+        shift[i] = steps[i]
+        plus = np.asarray(grad_fn(flat_map + shift))
+        minus = np.asarray(grad_fn(flat_map - shift))
+        hessian[:, i] = (plus - minus) / (2.0 * steps[i])
+    hessian = 0.5 * (hessian + hessian.T)
+    if not np.all(np.isfinite(hessian)):
+        raise FloatingPointError("Laplace metric for NUTS: non-finite Hessian at the MAP.")
+    eigval, eigvec = np.linalg.eigh(hessian)
+    floored = np.maximum(eigval, 1.0)
+    covariance = (eigvec / floored) @ eigvec.T
+    covariance = 0.5 * (covariance + covariance.T)
+    out = {
+        "dimension": dimension,
+        "min_eigenvalue": float(eigval[0]),
+        "max_eigenvalue": float(eigval[-1]),
+        "n_floored": int(np.count_nonzero(eigval < 1.0)),
+        "inverse_mass_matrix": jnp.asarray(covariance),
+    }
+    if draw_inits:
+        rng = np.random.default_rng(int(seed))
+        root = eigvec / np.sqrt(floored)
+        draws, redraws = [], 0
+        for _ in range(int(num_chains)):
+            for attempt in range(51):
+                if attempt == 50:
+                    flat = np.asarray(flat_map)
+                    break
+                flat = np.asarray(flat_map) + root @ rng.standard_normal(dimension)
+                if np.isfinite(float(value_fn(jnp.asarray(flat)))):
+                    break
+                redraws += 1
+            draws.append(flat)
+        stacked = np.stack(draws)
+        per_chain = [unravel(jnp.asarray(row)) for row in stacked]
+        out["init_params"] = (
+            per_chain[0]
+            if int(num_chains) == 1
+            else jax.tree.map(lambda *xs: jnp.stack(xs), *per_chain)
+        )
+        out["init_redraws"] = redraws
+    out["seconds"] = time.time() - start
+    return out
 
 
 def _remap_dense_mass_sites(value, replacements):
@@ -1892,7 +1973,48 @@ class JAXSEDFit:
         )
         rng_key = jax.random.PRNGKey(inference.seed + 1)
         init_params = None
-        kernel = NUTS(nuts_model, init_strategy=init_strategy, **kernel_options)
+        laplace_mass = bool(getattr(inference, "nuts_laplace_mass", False))
+        laplace_init = bool(getattr(inference, "nuts_laplace_init", False))
+        kernel_name = str(getattr(inference, "nuts_kernel", "nuts") or "nuts").strip().lower()
+        if kernel_name not in {"nuts", "hmc"}:
+            raise ValueError("nuts_kernel must be 'nuts' or 'hmc'.")
+        laplace_metric = None
+        if laplace_mass or laplace_init:
+            if not init_values:
+                raise ValueError("nuts_laplace_mass / nuts_laplace_init need the MAP initialization.")
+            laplace_metric = _nuts_laplace_metric(
+                nuts_model,
+                init_values,
+                seed=inference.seed + 202,
+                num_chains=num_chains,
+                draw_inits=laplace_init,
+            )
+            print(
+                "Laplace metric for NUTS: dimension "
+                f"{laplace_metric['dimension']}, Hessian eigenvalues "
+                f"[{laplace_metric['min_eigenvalue']:.3g}, {laplace_metric['max_eigenvalue']:.3g}], "
+                f"{laplace_metric['n_floored']} floored at 1, "
+                f"init redraws {laplace_metric.get('init_redraws')}, "
+                f"{laplace_metric['seconds']:.1f} s",
+                flush=True,
+            )
+            if laplace_mass:
+                kernel_options.update(
+                    dense_mass=True,
+                    inverse_mass_matrix=laplace_metric["inverse_mass_matrix"],
+                    adapt_mass_matrix=False,
+                )
+                mass_matrix_structure = True
+            if laplace_init:
+                init_params = laplace_metric["init_params"]
+        if kernel_name == "hmc":
+            kernel_options.pop("max_tree_depth", None)
+            trajectory_length = getattr(inference, "hmc_trajectory_length", None)
+            if trajectory_length is not None:
+                kernel_options["trajectory_length"] = float(trajectory_length)
+            kernel = HMC(nuts_model, init_strategy=init_strategy, **kernel_options)
+        else:
+            kernel = NUTS(nuts_model, init_strategy=init_strategy, **kernel_options)
         constrain_fn = _defer_nuts_postprocessing(kernel)
         if bool(getattr(inference, "nuts_gradient_callback", False)):
             _use_callback_gradient(kernel, rng_key, init_strategy)
