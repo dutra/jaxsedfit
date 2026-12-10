@@ -1,12 +1,12 @@
-"""Sampler pilot (Dec 2026): Laplace metric and initial draws for NUTS / HMC."""
+"""Laplace metric and Laplace starting draws of the default NUTS run."""
 import jax
 import jax.numpy as jnp
 import numpy as np
 import numpyro
 import numpyro.distributions as dist
-from numpyro.infer import HMC, MCMC, NUTS, init_to_value
+from numpyro.infer import MCMC, NUTS, init_to_value
 
-from jaxsedfit.fitting.core import _callback_potential, _nuts_laplace_metric, _use_callback_gradient
+from jaxsedfit.fitting.core import _nuts_laplace_metric, _use_callback_gradient
 
 jax.config.update("jax_enable_x64", True)
 COV = np.array([[1.0, 0.95], [0.95, 1.0]]) * 0.04
@@ -47,8 +47,5 @@ def _run(kernel_cls, **kw):
 
 
 def test_nuts_with_laplace_metric_samples_target():
-    _run(NUTS)
+    _run(NUTS, target_accept_prob=0.65)
 
-
-def test_hmc_with_laplace_metric_samples_target():
-    _run(HMC, trajectory_length=1.5)

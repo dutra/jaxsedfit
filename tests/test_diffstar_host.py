@@ -630,7 +630,7 @@ def test_fit_dispatch_methods(monkeypatch):
                 "num_warmup": 2,
                 "num_samples": 4,
                 "num_chains": 1,
-                "target_accept_prob": 0.85,
+                "target_accept_prob": 0.65,
                 "dense_mass": True,
                 "max_tree_depth": 10,
                 "use_map_init": True,

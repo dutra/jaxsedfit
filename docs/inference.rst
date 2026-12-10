@@ -146,14 +146,18 @@ the MAP while ``use_map_init=True`` (the default). See the NUTS settings in
    cfg.inference.method = "map+nuts"
    cfg.inference.num_warmup = 200
    cfg.inference.num_samples = 200
-   cfg.inference.target_accept_prob = 0.85
-   cfg.inference.dense_mass = "blocks"
+   cfg.inference.target_accept_prob = 0.65
    cfg.inference.max_tree_depth = 8
 
 Fewer warmup and posterior draws are fine for notebooks and tests; increase them
 for published results.
 
-``dense_mass="blocks"`` (the default) learns the covariance only within groups of
+Started from the MAP, NUTS uses the Laplace metric: the inverse Hessian of the
+NUTS potential at the MAP (eigenvalues below one raised to one, as in the
+``"laplace"`` draws) is a fixed dense mass matrix, each chain starts at an
+independent draw from that Gaussian, and warmup tunes only the step size. Without
+a MAP (``use_map_init=False``) the mass matrix is learned during warmup;
+``dense_mass="blocks"`` (the default) then learns the covariance only within groups of
 related parameters (host, AGN continuum, torus, spectral lines). By default the
 model is also sampled in better-conditioned coordinates that leave the posterior
 unchanged: an exact normalization coordinate

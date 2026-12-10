@@ -25,7 +25,6 @@ from numpyro.handlers import (
     trace as trace_handler,
 )
 from numpyro.infer import (
-    HMC,
     MCMC,
     NUTS,
     Predictive,
@@ -1836,6 +1835,13 @@ class JAXSEDFit:
     ):
         """Run NUTS sampling, optionally initializing from the MAP solution.
 
+        Started from the MAP, NUTS uses the Laplace metric: the inverse Hessian of
+        the NUTS potential at the MAP (eigenvalues below one raised to one) is a
+        fixed dense inverse mass matrix, each chain starts at an independent draw
+        from that Gaussian, and warmup adapts only the step size. Without a MAP
+        (``use_map_init=False``) the mass matrix is adapted during warmup with the
+        structure ``dense_mass``.
+
         Parameters
         ----------
         num_warmup : int, optional
@@ -1847,7 +1853,8 @@ class JAXSEDFit:
         target_accept_prob : float, optional
             NUTS step-size adaptation target; defaults to ``config.inference``.
         dense_mass : bool, str, or list of tuples, optional
-            NUTS mass-matrix structure. ``"blocks"`` adapts conditional SED
+            Adapted mass-matrix structure, used only without a MAP start
+            (``use_map_init=False``). ``"blocks"`` adapts conditional SED
             and spectral blocks, ``True`` uses one global dense matrix, and
             ``False`` uses a diagonal matrix. A NumPyro block list may also be
             supplied directly.
@@ -1932,38 +1939,44 @@ class JAXSEDFit:
                     ),
                 )
             )
-        block_aliases = {"blocks", "block", "block_dense", "auto"}
-        use_blocks = (
-            isinstance(dense_mass_setting, str)
-            and dense_mass_setting.strip().lower().replace("-", "_") in block_aliases
-        )
-        if use_blocks:
-            # Build blocks under public/scientific names, then map
-            # them to the exact NUTS-only auxiliary coordinates. This keeps
-            # reparameterized Uniform sites in their intended AGN/host blocks.
-            physical_latent_values = physical_init_values or _trace_latent_values(
-                self._model,
-                inference.seed,
-            )
-            physical_mass_structure = _resolve_dense_mass_structure(
-                dense_mass_setting,
-                physical_latent_values,
-                context=getattr(self, "context", None),
-            )
-            mass_matrix_structure = _remap_dense_mass_sites(
-                physical_mass_structure,
-                reparameterized_sites,
-            )
+        use_laplace_metric = bool(init_values)
+        if use_laplace_metric:
+            # Started from the MAP: the Laplace metric (fixed dense inverse mass matrix
+            # from the inverse Hessian at the MAP, chains started at Laplace draws).
+            mass_matrix_structure = True
         else:
-            dense_mass_setting = _remap_dense_mass_sites(
-                dense_mass_setting,
-                reparameterized_sites,
+            block_aliases = {"blocks", "block", "block_dense", "auto"}
+            use_blocks = (
+                isinstance(dense_mass_setting, str)
+                and dense_mass_setting.strip().lower().replace("-", "_") in block_aliases
             )
-            mass_matrix_structure = _resolve_dense_mass_structure(
-                dense_mass_setting,
-                init_values or {},
-                context=getattr(self, "context", None),
-            )
+            if use_blocks:
+                # Build blocks under public/scientific names, then map
+                # them to the exact NUTS-only auxiliary coordinates. This keeps
+                # reparameterized Uniform sites in their intended AGN/host blocks.
+                physical_latent_values = physical_init_values or _trace_latent_values(
+                    self._model,
+                    inference.seed,
+                )
+                physical_mass_structure = _resolve_dense_mass_structure(
+                    dense_mass_setting,
+                    physical_latent_values,
+                    context=getattr(self, "context", None),
+                )
+                mass_matrix_structure = _remap_dense_mass_sites(
+                    physical_mass_structure,
+                    reparameterized_sites,
+                )
+            else:
+                dense_mass_setting = _remap_dense_mass_sites(
+                    dense_mass_setting,
+                    reparameterized_sites,
+                )
+                mass_matrix_structure = _resolve_dense_mass_structure(
+                    dense_mass_setting,
+                    init_values or {},
+                    context=getattr(self, "context", None),
+                )
         init_strategy = init_to_value(values=init_values) if init_values else init_to_uniform()
         kernel_options = dict(
             target_accept_prob=target_accept_prob,
@@ -1973,48 +1986,30 @@ class JAXSEDFit:
         )
         rng_key = jax.random.PRNGKey(inference.seed + 1)
         init_params = None
-        laplace_mass = bool(getattr(inference, "nuts_laplace_mass", False))
-        laplace_init = bool(getattr(inference, "nuts_laplace_init", False))
-        kernel_name = str(getattr(inference, "nuts_kernel", "nuts") or "nuts").strip().lower()
-        if kernel_name not in {"nuts", "hmc"}:
-            raise ValueError("nuts_kernel must be 'nuts' or 'hmc'.")
         laplace_metric = None
-        if laplace_mass or laplace_init:
-            if not init_values:
-                raise ValueError("nuts_laplace_mass / nuts_laplace_init need the MAP initialization.")
+        if use_laplace_metric:
             laplace_metric = _nuts_laplace_metric(
                 nuts_model,
                 init_values,
                 seed=inference.seed + 202,
                 num_chains=num_chains,
-                draw_inits=laplace_init,
+                draw_inits=True,
             )
             print(
                 "Laplace metric for NUTS: dimension "
                 f"{laplace_metric['dimension']}, Hessian eigenvalues "
                 f"[{laplace_metric['min_eigenvalue']:.3g}, {laplace_metric['max_eigenvalue']:.3g}], "
                 f"{laplace_metric['n_floored']} floored at 1, "
-                f"init redraws {laplace_metric.get('init_redraws')}, "
+                f"init redraws {laplace_metric['init_redraws']}, "
                 f"{laplace_metric['seconds']:.1f} s",
                 flush=True,
             )
-            if laplace_mass:
-                kernel_options.update(
-                    dense_mass=True,
-                    inverse_mass_matrix=laplace_metric["inverse_mass_matrix"],
-                    adapt_mass_matrix=False,
-                )
-                mass_matrix_structure = True
-            if laplace_init:
-                init_params = laplace_metric["init_params"]
-        if kernel_name == "hmc":
-            kernel_options.pop("max_tree_depth", None)
-            trajectory_length = getattr(inference, "hmc_trajectory_length", None)
-            if trajectory_length is not None:
-                kernel_options["trajectory_length"] = float(trajectory_length)
-            kernel = HMC(nuts_model, init_strategy=init_strategy, **kernel_options)
-        else:
-            kernel = NUTS(nuts_model, init_strategy=init_strategy, **kernel_options)
+            kernel_options.update(
+                inverse_mass_matrix=laplace_metric["inverse_mass_matrix"],
+                adapt_mass_matrix=False,
+            )
+            init_params = laplace_metric["init_params"]
+        kernel = NUTS(nuts_model, init_strategy=init_strategy, **kernel_options)
         constrain_fn = _defer_nuts_postprocessing(kernel)
         if bool(getattr(inference, "nuts_gradient_callback", False)):
             _use_callback_gradient(kernel, rng_key, init_strategy)
@@ -2060,6 +2055,22 @@ class JAXSEDFit:
             "transition_diagnostics": transition_diagnostics,
             "metric_diagnostics": metric_diagnostics,
             "reparameterized_sites": reparameterized_sites,
+            "metric": "laplace" if use_laplace_metric else "adapted",
+            "laplace_metric": (
+                None
+                if laplace_metric is None
+                else {
+                    key: laplace_metric[key]
+                    for key in (
+                        "dimension",
+                        "min_eigenvalue",
+                        "max_eigenvalue",
+                        "n_floored",
+                        "init_redraws",
+                        "seconds",
+                    )
+                }
+            ),
         }
         self.samples = {k: np.asarray(v) for k, v in samples.items()}
         self.predictive = None

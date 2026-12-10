@@ -688,7 +688,16 @@ class InferenceConfig:
       from the MAP.
     - ``"ns"``: nested sampling (the ``ns_*`` settings).
 
-    ``dense_mass="blocks"`` adapts dense covariance only within physically
+    NUTS started from the MAP (``use_map_init``, the default) uses the Laplace
+    metric: the inverse Hessian of the NUTS potential at the MAP, in the sampler's
+    own unconstrained coordinates and with eigenvalues below one raised to one (as
+    in the ``"laplace"`` draws), is a fixed dense inverse mass matrix, and each
+    chain starts at an independent draw from that Gaussian. Only the step size is
+    adapted during warmup, towards ``target_accept_prob``.
+
+    ``dense_mass`` sets the warmup-adapted mass matrix of NUTS runs without a MAP
+    (``use_map_init=False``) and is not used otherwise. ``"blocks"`` adapts dense
+    covariance only within physically
     related groups (host/SFH/dust energy balance, AGN continuum, torus, and—
     when present—spectral lines and Fe/Balmer emission). This captures the
     strongest posterior correlations without the adaptation and linear-algebra
@@ -715,7 +724,7 @@ class InferenceConfig:
     num_warmup: int = 200
     num_samples: int = 200
     num_chains: int = 1
-    target_accept_prob: float = 0.85
+    target_accept_prob: float = 0.65
     dense_mass: bool | str | list[tuple[str, ...]] = "blocks"
     max_tree_depth: int = 8
     warmup_max_tree_depth: int | None = None
@@ -726,18 +735,6 @@ class InferenceConfig:
     # instead of compiling the gradient inside its loops: much less compile time and
     # memory for large (joint) models, for a few percent slower sampling.
     nuts_gradient_callback: bool = True
-    # Sampler pilot options (all off by default; the default NUTS run is unchanged).
-    # nuts_laplace_mass: use the inverse Hessian of the NUTS potential at the MAP
-    #   (eigenvalues floored at 1, as in the Laplace draws) as a fixed dense inverse
-    #   mass matrix; only the step size is adapted during warmup.
-    # nuts_laplace_init: start each chain at an independent draw from that Gaussian
-    #   instead of all chains at the MAP.
-    # nuts_kernel: "nuts" (default) or "hmc" (static trajectory length
-    #   ``hmc_trajectory_length`` in the mass-matrix metric).
-    nuts_laplace_mass: bool = False
-    nuts_laplace_init: bool = False
-    nuts_kernel: str = "nuts"
-    hmc_trajectory_length: float | None = None
     svi_steps: int = 2000
     svi_learning_rate: float | None = None
     svi_num_particles: int = 4
