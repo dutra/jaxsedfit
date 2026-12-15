@@ -26,7 +26,7 @@ from .agn_variability import (
     _broad_line_responsivity,
     _sample_spectrum_agn_variability,
 )
-from .aperture import _apply_extended_capture, _host_capture_fraction
+from .aperture import _apply_extended_capture, _gaussian_psf_fit_capture_fraction, _host_capture_fraction
 from .constants import (
     AGN_BOLOMETRIC_CORRECTION_5100,
     BALMER_VEL_KMS_MAX,
@@ -1084,6 +1084,21 @@ def evaluate_photometric_state(
             spatial_scale_arcsec,
             jnp.exp(log_host_capture_scale_arcsec),
         )
+        # The mask is a traced leaf in batched fits when it differs between objects.
+        psf_scale_mask = context.photometry_psf_scale
+        if cfg.galaxy.psf_host_response == "gaussian_fit" and (
+            not isinstance(psf_scale_mask, np.ndarray) or bool(np.any(psf_scale_mask))
+        ):
+            # PSF bands: host fraction recovered by a Gaussian PSF fit instead of
+            # the circular sqrt(2) sigma aperture; aperture bands are unchanged.
+            phot_capture_raw = jnp.where(
+                jnp.asarray(psf_scale_mask),
+                _gaussian_psf_fit_capture_fraction(
+                    spatial_scale_arcsec,
+                    jnp.exp(log_host_capture_scale_arcsec),
+                ),
+                phot_capture_raw,
+            )
         phot_scale_valid = jnp.isfinite(spatial_scale_arcsec) & (spatial_scale_arcsec > 0.0)
         if has_missing_partial_photometry_scale:
             missing_indices = np.flatnonzero(missing_partial_photometry_scale)
