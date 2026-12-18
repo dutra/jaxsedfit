@@ -699,6 +699,12 @@ def evaluate_photometric_state(
         balmer_rest = jnp.zeros_like(rest_wave)
 
     # Dust: host and nuclear attenuation screens, and host dust emission.
+    from .dustlaw import ExtendedLogEBV
+
+    dust_prior = (
+        ExtendedLogEBV() if getattr(cfg.galaxy, "extend_dust", False)
+        else dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX))
+    )
     ebv_gal = (
         _sample_positive_distribution(
             prior_config,
@@ -708,7 +714,7 @@ def evaluate_photometric_state(
                 dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX)),
                 dist.transforms.ExpTransform(),
             ),
-            default_log_distribution=dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX)),
+            default_log_distribution=dust_prior,
             default_to_log=True,
         )
         if fit_host
@@ -723,7 +729,7 @@ def evaluate_photometric_state(
                 dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX)),
                 dist.transforms.ExpTransform(),
             ),
-            default_log_distribution=dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX)),
+            default_log_distribution=dust_prior,
             default_to_log=True,
         )
         if fit_agn
@@ -1963,7 +1969,14 @@ def evaluate_photometric_state(
         nebular_line_component=local_nebular_line_fluxes,
         local_nebular_line_uncertainty_dex=cfg.likelihood.local_nebular_line_uncertainty_dex,
         return_diagnostics=True,
+        band_floor_width=_photometry_band_values(cfg, "photometry_band_floor"),
+        band_floor_replaces_variability=bool(getattr(cfg.likelihood, "photometry_band_floor_replaces_variability", False)),
+        band_agn_width=_photometry_band_values(cfg, "photometry_band_agn_width"),
     )
+    if getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):
+        # Per-band scale terms actually used (recorded only with the per-band options, so default output is unchanged).
+        for key in ("sigma_total", "sigma_total_flux_width", "sigma_agn_template", "sigma_variability"):
+            numpyro.deterministic(f"photometry_{key}", sed_chi2_diagnostics[key])
     sed_chi2 = sed_chi2_diagnostics["chi2"]
     sed_n_eff = sed_chi2_diagnostics["n_eff"]
     sed_reduced_chi2 = sed_chi2_diagnostics["reduced_chi2"]
@@ -2349,6 +2362,29 @@ def evaluate_sed_model(
         return_state=return_state,
         force_component_fluxes=force_component_fluxes,
     )
+
+
+def _photometry_band_values(cfg, field_name):
+    """Return the per-band values of a ``likelihood`` filter-name mapping (NaN = unlisted), or None if empty.
+
+    Parameters
+    ----------
+    cfg : FitConfig
+        Fit configuration.
+    field_name : str
+        ``LikelihoodConfig`` field holding a {filter name: width} mapping.
+    """
+    values = dict(getattr(cfg.likelihood, field_name, None) or {})
+    if not values or cfg.photometry is None:
+        return None
+    names = [str(n) for n in cfg.photometry.filter_names]
+    out = np.full(len(names), np.nan)
+    for name, value in values.items():
+        value = float(value)
+        if not np.isfinite(value) or value < 0.0:
+            raise ValueError(f"likelihood.{field_name}[{name!r}] must be finite and >= 0, got {value}")
+        out[np.asarray(names, dtype=str) == name] = value
+    return out
 
 
 def photometric_log_likelihood(*args, **kwargs):

@@ -362,6 +362,7 @@ class GalaxyConfig:
     dust_model: str = "dale2014"
     dust_alpha: float = 2.0
     dust_umin: float = 1.0
+    extend_dust: bool = True  # Continue both default E(B-V) densities flat below the break.
 
     def validate(self) -> None:
         """Validate the internal Angstrom wavelength grid and SFH grid."""
@@ -462,7 +463,8 @@ class AGNConfig:
     fit_lines: bool = True
     tied_lines: bool = True
     use_smart_line_priors: bool = True
-    fit_spectrum_tilt: bool = False
+    fit_spectrum_tilt: bool = True
+    spectrum_calibration_on_all_light: bool = True
     line_flux_scale_mjy: float = 1.0
     # Velocity margin [km/s] around the spectral coverage used to activate
     # spectral Fe II / line-table coverage ranges and to bookkeep the native SED
@@ -566,6 +568,15 @@ class AGNConfig:
 @dataclass
 class LikelihoodConfig:
     """Likelihood and extra model-mismatch configuration."""
+    # Photometric noise settings for SDSS mean fluxes, keyed by filter name (e.g. "g_sdss"):
+    # - photometry_band_floor: fixed total-flux width w; the band's (w * model flux)^2 replaces the sampled
+    #   systematics_width term there. Unlisted bands keep the sampled width and its prior.
+    # - photometry_band_floor_replaces_variability: in the photometry_band_floor bands, also leave out the AGN
+    #   variability variance (for a floor that already holds the variability of the measured mean).
+    # - photometry_band_agn_width: fixed AGN-template width in that band in place of the sampled agn_systematics_width.
+    photometry_band_floor: dict = field(default_factory=lambda: {f"{b}_sdss": 0.05 for b in "ugriz"})
+    photometry_band_floor_replaces_variability: bool = True
+    photometry_band_agn_width: dict = field(default_factory=lambda: {f"{b}_sdss": 0.0 for b in "ugriz"})
     systematics_width: float = 0.10
     fit_systematics_width: bool = True
     systematics_width_prior_scale: float = 0.10
@@ -750,6 +761,7 @@ class InferenceConfig:
     ns_max_likelihood_evals: int | None = None
     ns_efficiency_threshold: float | None = None
     seed: int = 0
+    map_screen_starts: int = 16  # Short full-model searches before staged MAP. Zero disables screening.
 
 
 @dataclass
