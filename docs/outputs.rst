@@ -328,7 +328,7 @@ Aperture, calibration, and likelihood outputs
      - Spectroscopic log-likelihood contribution.
    * - ``sed_chi2``, ``spectroscopy_chi2``, ``joint_chi2``
      - dimensionless
-     - Sum of squared standardized residuals for the photometry, spectra, and their sum.
+     - Sum of squared residuals standardized with the fixed reference floors for photometry, spectra, and their sum. The QVC fields ending in ``_chi2_ref`` report these same values.
    * - ``sed_n_eff``, ``spectroscopy_n_eff``, ``joint_n_eff``
      - effective count
      - Effective data counts used for each diagnostic.

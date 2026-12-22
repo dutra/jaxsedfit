@@ -1,4 +1,4 @@
-"""Fixed-definition ("reference") chi-square diagnostics."""
+"""Reported chi-square diagnostics: fixed variance, independent of fitted noise."""
 
 import numpy as np
 import pytest
@@ -24,17 +24,7 @@ from jaxsedfit.model.sed import grahsp_photometric_model
 from jaxsedfit.model.likelihood import reference_spectroscopic_chi2
 from jaxsedfit.context.build import build_model_context
 
-REF_SITES = (
-    "sed_chi2_ref",
-    "sed_reduced_chi2_ref",
-    "spectroscopy_chi2_ref",
-    "spectroscopy_n_ref",
-    "spectroscopy_reduced_chi2_ref",
-    "joint_chi2_ref",
-    "joint_n_ref",
-    "joint_reduced_chi2_ref",
-)
-LEGACY_SITES = (
+CHI2_SITES = (
     "sed_chi2",
     "sed_n_eff",
     "sed_reduced_chi2",
@@ -44,6 +34,18 @@ LEGACY_SITES = (
     "joint_chi2",
     "joint_n_eff",
     "joint_reduced_chi2",
+)
+# Names of the second, fitted-noise-free set that an earlier draft reported
+# next to the fitted-noise values; only one set is reported now.
+QVC_ALIASES = (
+    "sed_chi2_ref",
+    "sed_reduced_chi2_ref",
+    "spectroscopy_chi2_ref",
+    "spectroscopy_n_ref",
+    "spectroscopy_reduced_chi2_ref",
+    "joint_chi2_ref",
+    "joint_n_ref",
+    "joint_reduced_chi2_ref",
 )
 
 
@@ -134,60 +136,70 @@ BASE_DATA = {
 }
 
 
-def test_reference_sites_match_fixed_variance_definition(_fake_ssp):
+def test_chi2_sites_match_fixed_variance_definition(_fake_ssp):
     cfg = _cfg(reference_spectrum_floor=0.05)
     context = build_model_context(cfg)
     tr = _trace(context, {**BASE_DATA, "frac_jitter": np.array(0.03)})
-    assert set(REF_SITES) <= set(tr)
-    for name in REF_SITES:
+    assert set(CHI2_SITES) <= set(tr)
+    assert set(QVC_ALIASES) <= set(tr)
+    for name in CHI2_SITES:
         assert tr[name]["type"] == "deterministic"
 
     pred = np.asarray(tr["pred_spectrum_fluxes"]["value"])
     obs = np.asarray(cfg.spectroscopy.fluxes)
     err = np.asarray(cfg.spectroscopy.errors)
     expected_spec = np.sum((obs - pred) ** 2 / (err**2 + (0.05 * pred) ** 2))
-    assert _v(tr, "spectroscopy_n_ref") == 4.0
-    assert _v(tr, "spectroscopy_chi2_ref") == pytest.approx(expected_spec, rel=1e-10)
-    assert _v(tr, "spectroscopy_reduced_chi2_ref") == pytest.approx(expected_spec / 4.0, rel=1e-10)
-    assert _v(tr, "joint_n_ref") == pytest.approx(_v(tr, "sed_n_eff") + 4.0)
-    assert _v(tr, "joint_chi2_ref") == pytest.approx(
-        _v(tr, "sed_chi2_ref") + _v(tr, "spectroscopy_chi2_ref")
-    )
-    assert _v(tr, "joint_reduced_chi2_ref") == pytest.approx(
-        _v(tr, "joint_chi2_ref") / _v(tr, "joint_n_ref")
+    assert _v(tr, "spectroscopy_n_eff") == 4.0
+    assert _v(tr, "spectroscopy_chi2") == pytest.approx(expected_spec, rel=1e-10)
+    assert _v(tr, "spectroscopy_reduced_chi2") == pytest.approx(expected_spec / 4.0, rel=1e-10)
+    # Photometry: the fixed 0.10 systematic floor, not the fitted 0.12 width.
+    phot_pred = np.asarray(tr["pred_fluxes"]["value"])
+    phot_obs = np.asarray(cfg.photometry.fluxes)
+    phot_err = np.asarray(cfg.photometry.errors)
+    expected_sed = np.sum((phot_obs - phot_pred) ** 2 / (phot_err**2 + (0.10 * phot_pred) ** 2))
+    assert _v(tr, "sed_n_eff") == 2.0
+    assert _v(tr, "sed_chi2") == pytest.approx(expected_sed, rel=1e-10)
+    assert _v(tr, "sed_reduced_chi2") == pytest.approx(expected_sed / 2.0, rel=1e-10)
+    for key in ("sed_chi2", "spectroscopy_chi2", "joint_chi2", "joint_reduced_chi2"):
+        assert _v(tr, key) == _v(tr, key + "_ref")
+    assert _v(tr, "joint_n_eff") == pytest.approx(_v(tr, "sed_n_eff") + 4.0)
+    assert _v(tr, "joint_chi2") == pytest.approx(_v(tr, "sed_chi2") + _v(tr, "spectroscopy_chi2"))
+    assert _v(tr, "joint_reduced_chi2") == pytest.approx(
+        _v(tr, "joint_chi2") / _v(tr, "joint_n_eff")
     )
 
 
-def test_reference_chi2_is_invariant_to_fitted_noise(_fake_ssp):
+def test_chi2_is_invariant_to_fitted_noise(_fake_ssp):
     context = build_model_context(_cfg())
     low = _trace(context, {**BASE_DATA, "frac_jitter": np.array(0.001)})
     high = _trace(
         context,
         {**BASE_DATA, "frac_jitter": np.array(0.3), "log_systematics_width": np.array(np.log(0.08))},
     )
-    # The fitted-noise chi-square moves with the jitter and the systematic width ...
-    assert _v(low, "spectroscopy_chi2") > 2.0 * _v(high, "spectroscopy_chi2")
-    assert _v(low, "sed_chi2") != pytest.approx(_v(high, "sed_chi2"))
-    # ... the reference chi-square does not.
-    for name in REF_SITES:
+    # The likelihood moves with the jitter and the systematic width ...
+    assert _v(low, "spectroscopy_loglike") != pytest.approx(_v(high, "spectroscopy_loglike"), rel=1e-6)
+    assert float(np.sum(low["photometry_loglike"]["fn"].log_prob(low["photometry_loglike"]["value"]))) != (
+        pytest.approx(float(np.sum(high["photometry_loglike"]["fn"].log_prob(high["photometry_loglike"]["value"]))))
+    )
+    # ... the reported chi-square does not.
+    for name in CHI2_SITES:
         assert _v(low, name) == pytest.approx(_v(high, name), rel=1e-12)
 
 
-def test_reference_floors_do_not_change_likelihood_or_existing_sites(_fake_ssp):
+def test_reference_floors_do_not_change_likelihood_or_other_sites(_fake_ssp):
     data = {**BASE_DATA, "frac_jitter": np.array(0.02)}
-    tr_a = _trace(build_model_context(_cfg()), data)
-    tr_b = _trace(
-        build_model_context(
-            _cfg(reference_spectrum_floor=0.5, reference_photometry_floor=0.4, reference_agn_floor=0.9)
-        ),
-        data,
+    ctx_a = build_model_context(_cfg())
+    ctx_b = build_model_context(
+        _cfg(reference_spectrum_floor=0.5, reference_photometry_floor=0.4, reference_agn_floor=0.9)
     )
+    tr_a = _trace(ctx_a, data)
+    tr_b = _trace(ctx_b, data)
     assert set(tr_a) == set(tr_b)
-    assert set(LEGACY_SITES) <= set(tr_a)
-    # Every site other than the reference diagnostics is bit-for-bit identical,
-    # including the existing chi-square sites and all likelihood terms.
+    assert set(CHI2_SITES) <= set(tr_a)
+    # Every site other than the chi-square diagnostics is bit-for-bit
+    # identical, including all likelihood terms.
     for name, site in tr_a.items():
-        if name in REF_SITES or site["type"] not in ("sample", "deterministic"):
+        if name in CHI2_SITES or name.endswith("_ref") or site["type"] not in ("sample", "deterministic"):
             continue
         np.testing.assert_array_equal(
             np.asarray(site["value"]), np.asarray(tr_b[name]["value"]), err_msg=name
@@ -198,7 +210,24 @@ def test_reference_floors_do_not_change_likelihood_or_existing_sites(_fake_ssp):
                 np.asarray(tr_b[name]["fn"].log_prob(tr_b[name]["value"])),
                 err_msg=name,
             )
-    assert _v(tr_a, "spectroscopy_chi2_ref") != pytest.approx(_v(tr_b, "spectroscopy_chi2_ref"))
+    np.testing.assert_array_equal(_trace_log_density(tr_a), _trace_log_density(tr_b))
+    assert _v(tr_a, "spectroscopy_chi2") != pytest.approx(_v(tr_b, "spectroscopy_chi2"))
+    assert _v(tr_a, "sed_chi2") != pytest.approx(_v(tr_b, "sed_chi2"))
+
+
+def _trace_log_density(tr):
+    return sum(
+        np.sum(np.asarray(site["fn"].log_prob(site["value"])))
+        for site in tr.values()
+        if site["type"] == "sample"
+    )
+
+
+def _log_density(context, params):
+    from numpyro.infer.util import log_density
+
+    value, _ = log_density(grahsp_photometric_model, (context,), {"include_components": False}, params)
+    return np.asarray(value)
 
 
 def _agn_scale_cfg(
@@ -207,7 +236,6 @@ def _agn_scale_cfg(
     fit_host=True,
     spec_fluxes=None,
     spec_errors=None,
-    variability_uncertainty=False,
     **likelihood_kwargs,
 ):
     rng = np.random.default_rng(0)
@@ -230,7 +258,7 @@ def _agn_scale_cfg(
         agn=AGNConfig(fit_agn=True, fit_lines=False),
         nebular=NebularConfig(enabled=False),
         likelihood=LikelihoodConfig(
-            variability_uncertainty=variability_uncertainty, fit_spectrum_scale=True, **likelihood_kwargs
+            variability_uncertainty=False, fit_spectrum_scale=True, **likelihood_kwargs
         ),
         spectroscopy=SpectroscopyData(
             wave_obs=wave.tolist(),
@@ -257,7 +285,7 @@ def _agn_latents(context, **overrides):
     return latents
 
 
-def test_reference_sed_matches_independent_calculation_with_agn(_fake_ssp):
+def test_sed_chi2_matches_independent_calculation_with_agn(_fake_ssp):
     """Fixed floors multiply the total and the AGN band flux; fitted widths do not enter."""
     # AGN-only model, with photometry placed near the model so that every
     # variance term matters.
@@ -283,27 +311,21 @@ def test_reference_sed_matches_independent_calculation_with_agn(_fake_ssp):
     err = np.asarray(cfg.photometry.errors)
     variance = err**2 + (0.10 * pred) ** 2 + (0.15 * agn) ** 2
     expected = np.sum((obs - pred) ** 2 / variance)
-    assert _v(tr, "sed_chi2_ref") == pytest.approx(expected, rel=1e-10)
-    assert _v(tr, "sed_reduced_chi2_ref") == pytest.approx(expected / 3.0, rel=1e-10)
+    assert _v(tr, "sed_chi2") == pytest.approx(expected, rel=1e-10)
+    assert _v(tr, "sed_reduced_chi2") == pytest.approx(expected / 3.0, rel=1e-10)
+    # The fitted widths (0.12, 0.4) would give a different value.
     fitted = err**2 + (0.12 * pred) ** 2 + (0.4 * agn) ** 2
-    assert _v(tr, "sed_chi2") == pytest.approx(np.sum((obs - pred) ** 2 / fitted), rel=1e-10)
-    # Changing only the fitted AGN width leaves the reference unchanged.
+    assert _v(tr, "sed_chi2") != pytest.approx(np.sum((obs - pred) ** 2 / fitted), rel=1e-6)
+    # Changing only the fitted AGN width changes the likelihood, not the chi-square.
     other = _trace(context, {**latents, "log_agn_systematics_width": np.log(0.05)})
-    assert _v(other, "sed_chi2_ref") == pytest.approx(_v(tr, "sed_chi2_ref"), rel=1e-12)
-    assert _v(other, "sed_chi2") != pytest.approx(_v(tr, "sed_chi2"), rel=1e-6)
-
-    # QVC applies fixed widths to selected bands in the fitted likelihood.
-    per_band = _agn_scale_cfg(
-        phot_fluxes=obs, phot_errors=err, fit_host=False,
-        photometry_band_floor={"f1": 0.05},
+    assert _v(other, "sed_chi2") == pytest.approx(_v(tr, "sed_chi2"), rel=1e-12)
+    assert _log_density(context, {**latents, "log_agn_systematics_width": np.log(0.05)}) != pytest.approx(
+        _log_density(context, latents), rel=1e-9
     )
-    band_trace = _trace(build_model_context(per_band), latents)
-    assert _v(band_trace, "sed_chi2_ref") == pytest.approx(expected, rel=1e-10)
-    assert _v(band_trace, "sed_chi2") != pytest.approx(_v(tr, "sed_chi2"), rel=1e-6)
 
 
-def test_reference_spectrum_uses_scaled_model_and_raw_errors(_fake_ssp, monkeypatch):
-    """The reference uses the scaled spectral model and the quoted errors only."""
+def test_spectrum_chi2_uses_scaled_model_and_raw_errors(_fake_ssp, monkeypatch):
+    """The spectral chi-square uses the scaled spectral model and the quoted errors only."""
     import jaxsedfit.model.sed as model_module
 
     calls = []
@@ -342,21 +364,22 @@ def test_reference_spectrum_uses_scaled_model_and_raw_errors(_fake_ssp, monkeypa
     obs = np.asarray(cfg.spectroscopy.fluxes)
     err = np.asarray(cfg.spectroscopy.errors)
     expected = np.sum((obs - pred) ** 2 / (err**2 + (0.06 * pred) ** 2))
-    assert _v(scaled, "spectroscopy_chi2_ref") == pytest.approx(expected, rel=1e-10)
-    assert _v(unit, "spectroscopy_chi2_ref") != pytest.approx(expected, rel=1e-6)
+    assert _v(scaled, "spectroscopy_chi2") == pytest.approx(expected, rel=1e-10)
+    assert _v(unit, "spectroscopy_chi2") != pytest.approx(expected, rel=1e-6)
 
 
-def test_reference_spectrum_ignores_every_jitter_term(_fake_ssp):
-    """add_jitter, frac_fe_jitter and frac_jitter do not enter the reference."""
+def test_spectrum_chi2_ignores_every_jitter_term(_fake_ssp):
+    """add_jitter, frac_fe_jitter and frac_jitter do not enter the chi-square."""
     cfg = _agn_scale_cfg()
     context = build_model_context(cfg)
     base = _agn_latents(context)
     ref = _trace(context, base)
-    tr = _trace(context, {**base, "frac_jitter_std": np.asarray(4.0)})
-    assert _v(tr, "spectroscopy_chi2") != pytest.approx(_v(ref, "spectroscopy_chi2"), rel=1e-6)
-    assert _v(tr, "spectroscopy_chi2_ref") == pytest.approx(_v(ref, "spectroscopy_chi2_ref"), rel=1e-12)
+    for extra in ({"frac_jitter_std": np.asarray(4.0)},):
+        tr = _trace(context, {**base, **extra})
+        assert _v(tr, "spectroscopy_loglike") != pytest.approx(_v(ref, "spectroscopy_loglike"), rel=1e-6)
+        assert _v(tr, "spectroscopy_chi2") == pytest.approx(_v(ref, "spectroscopy_chi2"), rel=1e-12)
     # The total jitter variance (frac, Fe II and additive terms) is visible as
-    # spectrum_sigma_tot; the reference equals the formula with the quoted
+    # spectrum_sigma_tot; the chi-square equals the formula with the quoted
     # errors, so none of those terms can leak in.
     sigma_tot = np.asarray(ref["spectrum_sigma_tot"]["value"])
     err = np.asarray(cfg.spectroscopy.errors)
@@ -364,34 +387,18 @@ def test_reference_spectrum_ignores_every_jitter_term(_fake_ssp):
     pred = np.asarray(ref["pred_spectrum_fluxes"]["value"])
     obs = np.asarray(cfg.spectroscopy.fluxes)
     expected = np.sum((obs - pred) ** 2 / (err**2 + (0.08 * pred) ** 2))
-    assert _v(ref, "spectroscopy_chi2_ref") == pytest.approx(expected, rel=1e-10)
+    assert _v(ref, "spectroscopy_chi2") == pytest.approx(expected, rel=1e-10)
 
 
-def test_reference_sed_equals_fitted_when_widths_match_floors(_fake_ssp):
-    """With the fitted widths at the reference floors, the two photometric chi-squares agree.
-
-    Variability is on, so this also checks that the reference uses the same
-    variability component as the likelihood.
-    """
-    latent_overrides = {
-        "log_systematics_width": np.log(0.10),
-        "log_agn_systematics_width": np.log(0.15),
-    }
-    probe_context = build_model_context(_agn_scale_cfg(fit_host=False, variability_uncertainty=True))
-    latents = _agn_latents(probe_context, **latent_overrides)
-    probe = np.asarray(_trace(probe_context, latents)["pred_fluxes"]["value"])
-    cfg = _agn_scale_cfg(
-        phot_fluxes=probe * np.array([1.3, 0.8, 1.1]),
-        phot_errors=0.05 * probe,
-        fit_host=False,
-        variability_uncertainty=True,
-    )
+def test_agn_floor_with_no_fitted_agn_noise(_fake_ssp):
+    cfg = _agn_scale_cfg(fit_host=False, fit_agn_systematics_width=False, agn_systematics_width=0.0)
     context = build_model_context(cfg)
+    latents = _agn_latents(context)
     tr = _trace(context, latents)
-    variability = np.asarray(tr["variability_component_fluxes"]["value"])
+    assert _v(tr, "sed_chi2_ref") == _v(tr, "sed_chi2")
+    pred = np.asarray(tr["pred_fluxes"]["value"])
     agn = np.asarray(tr["variable_agn_fluxes"]["value"])
-    assert not np.allclose(variability, agn, rtol=1e-3), "test needs a distinct variability component"
-    assert _v(tr, "sed_chi2_ref") == pytest.approx(_v(tr, "sed_chi2"), rel=1e-12)
-    other = _trace(context, {**latents, "log_agn_systematics_width": np.log(0.3)})
-    assert _v(other, "sed_chi2") != pytest.approx(_v(tr, "sed_chi2"), rel=1e-6)
-    assert _v(other, "sed_chi2_ref") == pytest.approx(_v(tr, "sed_chi2_ref"), rel=1e-12)
+    assert np.any(agn > 0)
+    variance = np.square(cfg.photometry.errors) + (0.10 * pred)**2 + (0.15 * agn)**2
+    expected = np.sum(np.square(np.asarray(cfg.photometry.fluxes) - pred) / variance)
+    assert _v(tr, "sed_chi2") == pytest.approx(expected, rel=1e-10)

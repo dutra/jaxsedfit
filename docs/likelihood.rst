@@ -74,16 +74,9 @@ describes the jitter terms, and :doc:`spectroscopy` the scale and the model.
 
 Points with a non-finite model, flux or variance add :math:`-10^6` each instead of a
 likelihood term, so invalid regions of parameter space are rejected. The reported
-``sed_chi2``, ``spectroscopy_chi2`` and ``joint_chi2`` are
-:math:`\sum r^2 / \sigma_{\rm eff}^2` over the detections and valid pixels, with
-the same variances (see :doc:`outputs`).
-
-Because these variances contain fitted noise terms (the spectral jitter and the
-photometric systematic widths), the stored chi-square depends on how much noise
-the fit chose to add, and so on the data's signal-to-noise and on the noise model
-of the jaxsedfit version. For quality cuts that must keep one meaning, the fit also
-reports *reference* chi-square values (``*_chi2_ref``) with a fixed variance that
-does not enter the likelihood:
+``sed_chi2``, ``spectroscopy_chi2`` and ``joint_chi2`` use fixed reference
+floors for quality cuts. QVC's ``*_chi2_ref`` fields contain the same values.
+The likelihood continues to use the fitted noise terms.
 
 .. math::
 

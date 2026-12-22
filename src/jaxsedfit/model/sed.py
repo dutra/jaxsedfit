@@ -1682,21 +1682,13 @@ def evaluate_photometric_state(
             spec_mask,
         )
         numpyro.deterministic("spectrum_sigma_tot", jnp.sqrt(spec_errors**2 + spec_jitter_variance))
-        spec_logl, spec_chi2_diagnostics = spectroscopic_loglike(
+        spec_logl = spectroscopic_loglike(
             spec_model_fluxes,
             spec_fluxes,
             spec_errors,
             spec_mask,
             spec_jitter_variance,
             cfg.likelihood.spectrum_student_t_df,
-            return_diagnostics=True,
-        )
-        spec_chi2 = spec_chi2_diagnostics["chi2"]
-        spec_n_eff = spec_chi2_diagnostics["n_eff"]
-        spec_reduced_chi2 = jnp.where(
-            spec_n_eff > 0.0,
-            spec_chi2 / jnp.maximum(spec_n_eff, 1.0e-30),
-            jnp.asarray(jnp.nan, dtype=jnp.float64),
         )
         spec_ref = reference_spectroscopic_chi2(
             spec_model_fluxes,
@@ -1719,6 +1711,7 @@ def evaluate_photometric_state(
         or cfg.likelihood.variability_uncertainty
         or cfg.likelihood.fit_agn_systematics_width
         or cfg.likelihood.agn_systematics_width > 0.0
+        or cfg.likelihood.reference_agn_floor > 0.0
     )
     need_trans_fluxes = include_components or cfg.likelihood.attenuation_model_uncertainty
     # Component SEDs and fluxes for plotting and predictive products.
@@ -2012,25 +2005,6 @@ def evaluate_photometric_state(
         # Per-band scale terms actually used (recorded only with the per-band options, so default output is unchanged).
         for key in ("sigma_total", "sigma_total_flux_width", "sigma_agn_template", "sigma_variability"):
             numpyro.deterministic(f"photometry_{key}", sed_chi2_diagnostics[key])
-    sed_chi2 = sed_chi2_diagnostics["chi2"]
-    sed_n_eff = sed_chi2_diagnostics["n_eff"]
-    sed_reduced_chi2 = sed_chi2_diagnostics["reduced_chi2"]
-    joint_n_eff = sed_n_eff + spec_n_eff
-    joint_chi2_sum = jnp.where(sed_n_eff > 0.0, sed_chi2, 0.0) + jnp.where(
-        spec_n_eff > 0.0,
-        spec_chi2,
-        0.0,
-    )
-    joint_chi2 = jnp.where(
-        joint_n_eff > 0.0,
-        joint_chi2_sum,
-        jnp.asarray(jnp.nan, dtype=jnp.float64),
-    )
-    joint_reduced_chi2 = jnp.where(
-        joint_n_eff > 0.0,
-        joint_chi2_sum / jnp.maximum(joint_n_eff, 1.0e-30),
-        jnp.asarray(jnp.nan, dtype=jnp.float64),
-    )
     # Reference (fixed-definition) photometric chi-square: the same variance
     # model with the fitted systematic and AGN-mismatch widths replaced by
     # fixed reference floors; diagnostics only.
@@ -2073,6 +2047,10 @@ def evaluate_photometric_state(
         joint_chi2_ref_sum / jnp.maximum(joint_n_ref, 1.0e-30),
         jnp.asarray(jnp.nan, dtype=jnp.float64),
     )
+    # Keep the existing QVC _ref field names as aliases of the fixed diagnostics.
+    sed_chi2, sed_n_eff, sed_reduced_chi2 = sed_chi2_ref, sed_n_ref, sed_reduced_chi2_ref
+    spec_chi2, spec_n_eff, spec_reduced_chi2 = spec_chi2_ref, spec_n_ref, spec_reduced_chi2_ref
+    joint_chi2, joint_n_eff, joint_reduced_chi2 = joint_chi2_ref, joint_n_ref, joint_reduced_chi2_ref
     # Likelihood factor and the recorded outputs.
     if add_likelihood:
         numpyro.factor("photometry_loglike", logl)
