@@ -197,7 +197,7 @@ def _fixed_component_data():
         "uv_slope": np.array(0.0),
         "pl_slope": np.array(-1.0),
         "pl_bend_loc": np.array(GRAHSP_PL_BEND_LOC_A),
-        "pl_bend_width": np.array(GRAHSP_PL_BEND_WIDTH),
+        "log_pl_bend_width": np.log(GRAHSP_PL_BEND_WIDTH),
         "pl_cutoff": np.array(GRAHSP_PL_CUTOFF_A),
         "fcov": np.array(0.2),
         "si": np.array(0.0),
@@ -470,13 +470,13 @@ def test_untied_stellar_and_nebular_metallicity_can_differ(monkeypatch):
 
 
 def test_default_extinction_priors_extend_to_zero(monkeypatch):
-    from jaxsedfit.model.dustlaw import ExtendedLogEBV
+    from jaxsedfit.model.dustlaw import ExtendedLogEBV, LogHalfStudentT4
 
     _patch_ssp(monkeypatch)
     tr = _deterministic_trace(build_model_context(_cfg()), _fixed_component_data())
     for key in ("log_ebv_gal", "log_ebv_agn"):
         prior = tr[key]["fn"]
-        assert isinstance(prior, ExtendedLogEBV)
+        assert isinstance(prior, ExtendedLogEBV if key == "log_ebv_gal" else LogHalfStudentT4)
         assert np.isfinite(prior.log_prob(np.log(0.001)))
         assert np.isneginf(prior.log_prob(np.log(11.0)))
 
@@ -485,6 +485,7 @@ def test_unextended_extinction_priors_match_grahsp_log_uniform_support(monkeypat
     _patch_ssp(monkeypatch)
     cfg = _cfg()
     cfg.galaxy.extend_dust = False
+    cfg.agn.disk_ebv_half_t_scale = None
     context = build_model_context(cfg)
 
     tr = _deterministic_trace(context, _fixed_component_data())
@@ -551,7 +552,7 @@ def test_component_rest_and_observed_seds_sum_to_total(monkeypatch):
             "uv_slope": np.array(0.0),
             "pl_slope": np.array(-1.0),
             "pl_bend_loc": np.array(GRAHSP_PL_BEND_LOC_A),
-            "pl_bend_width": np.array(GRAHSP_PL_BEND_WIDTH),
+            "log_pl_bend_width": np.log(GRAHSP_PL_BEND_WIDTH),
             "pl_cutoff": np.array(GRAHSP_PL_CUTOFF_A),
             "fcov": np.array(0.2),
             "si": np.array(0.0),
@@ -800,13 +801,15 @@ def test_agn_disk_defaults_match_grahsp_support(monkeypatch):
 
     slope_prior = tr["pl_slope"]["fn"]
     bend_loc_prior = tr["pl_bend_loc"]["fn"]
-    bend_width_prior = tr["pl_bend_width"]["fn"]
+    bend_width_prior = tr["log_pl_bend_width"]["fn"]
+    assert np.isclose(slope_prior.base_dist.loc, -2.33)
+    assert np.isclose(bend_width_prior.base_dist.loc, np.log(1.25))
     assert np.isclose(slope_prior.low, -2.7)
     assert np.isclose(slope_prior.high, -1.0)
     assert np.isclose(bend_loc_prior.low, 500.0)
     assert np.isclose(bend_loc_prior.high, 1500.0)
-    assert np.isclose(bend_width_prior.low, 0.1)
-    assert np.isclose(bend_width_prior.high, 10.0)
+    assert np.isclose(bend_width_prior.low, np.log(0.1))
+    assert np.isclose(bend_width_prior.high, np.log(10.0))
 
 
 def test_uv_slope_is_sampled_only_when_a_prior_is_supplied(monkeypatch):

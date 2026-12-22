@@ -370,7 +370,7 @@ def evaluate_photometric_state(
         pl_slope = _sample_prior(
             prior_config,
             "pl_slope",
-            dist.TruncatedNormal(-1.85, 0.6, low=GRAHSP_PL_SLOPE_LOW, high=GRAHSP_PL_SLOPE_HIGH),
+            dist.TruncatedNormal(-2.33, 0.30, low=GRAHSP_PL_SLOPE_LOW, high=GRAHSP_PL_SLOPE_HIGH),
         )
         # GRAHSP fixes the short-wavelength slope to zero. Keeping this
         # deterministic by default also removes a weakly identified UV-shape
@@ -405,7 +405,10 @@ def evaluate_photometric_state(
                 low=GRAHSP_PL_BEND_WIDTH_LOW,
                 high=GRAHSP_PL_BEND_WIDTH_HIGH,
             ),
-            default_log_distribution=dist.Normal(np.log(GRAHSP_PL_BEND_WIDTH), 0.4),
+            default_log_distribution=dist.TruncatedNormal(
+                np.log(1.25), 0.50, low=np.log(GRAHSP_PL_BEND_WIDTH_LOW), high=np.log(GRAHSP_PL_BEND_WIDTH_HIGH)
+            ),
+            default_to_log=True,
         )
         pl_cutoff = jnp.asarray(GRAHSP_PL_CUTOFF_A, dtype=jnp.float64)
         numpyro.deterministic("pl_cutoff", pl_cutoff)
@@ -704,11 +707,20 @@ def evaluate_photometric_state(
         balmer_rest = jnp.zeros_like(rest_wave)
 
     # Dust: host and nuclear attenuation screens, and host dust emission.
-    from .dustlaw import ExtendedLogEBV
+    from .dustlaw import ExtendedLogEBV, LogHalfStudentT4
+
+    host_screen_on_agn = getattr(cfg.agn, "host_screen_on_agn", True)
+    disk_scale = getattr(cfg.agn, "disk_ebv_half_t_scale", None)
+    if disk_scale is not None and host_screen_on_agn:
+        raise ValueError("A total disk E(B-V) prior requires host_screen_on_agn=False")
 
     dust_prior = (
         ExtendedLogEBV() if getattr(cfg.galaxy, "extend_dust", False)
         else dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX))
+    )
+    host_dust_prior = (
+        ExtendedLogEBV(getattr(cfg.galaxy, "extended_dust_max", GRAHSP_EBV_MAX))
+        if getattr(cfg.galaxy, "extend_dust", False) else dust_prior
     )
     ebv_gal = (
         _sample_positive_distribution(
@@ -719,7 +731,7 @@ def evaluate_photometric_state(
                 dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX)),
                 dist.transforms.ExpTransform(),
             ),
-            default_log_distribution=dust_prior,
+            default_log_distribution=host_dust_prior,
             default_to_log=True,
         )
         if fit_host
@@ -734,12 +746,14 @@ def evaluate_photometric_state(
                 dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX)),
                 dist.transforms.ExpTransform(),
             ),
-            default_log_distribution=dust_prior,
+            default_log_distribution=dust_prior if disk_scale is None else LogHalfStudentT4(disk_scale),
             default_to_log=True,
         )
         if fit_agn
         else jnp.asarray(0.0, dtype=jnp.float64)
     )
+    if not host_screen_on_agn:
+        numpyro.deterministic("ebv_gal_on_disk", jnp.zeros_like(ebv_gal))
     noll_delta = None
     if fit_host and cfg.galaxy.attenuation_curve == "noll2009":
         noll_delta = _sample_bounded_normal(
@@ -750,10 +764,10 @@ def evaluate_photometric_state(
     # curve, or the host (Noll) plus AGN (GRAHSP) screens.
     if noll_delta is None:
         host_screen = ebv_gal
-        agn_screen = ebv_gal + ebv_agn
+        agn_screen = ebv_gal + ebv_agn if host_screen_on_agn else ebv_agn
     else:
         host_screen = DustScreen(ebv_gal, 0.0, noll_delta)
-        agn_screen = DustScreen(ebv_gal, ebv_agn, noll_delta)
+        agn_screen = DustScreen(ebv_gal if host_screen_on_agn else 0.0, ebv_agn, noll_delta)
     if cfg.galaxy.use_energy_balance and fit_host and cfg.galaxy.dust_model == "dale2014":
         dust_alpha_low = max(0.75, float(np.min(dust_alpha_grid)))
         dust_alpha_high = min(2.75, float(np.max(dust_alpha_grid)))
@@ -871,6 +885,7 @@ def evaluate_photometric_state(
         1.2,
         GRAHSP_BIATTENUATION_BREAK_A,
         noll_delta=noll_delta,
+        host_screen_on_agn=host_screen_on_agn,
     )
     if skip_coarse_nebular_line_grid:
         # Narrow lines are generally unresolved by the broadband rest-wave

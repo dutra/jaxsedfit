@@ -407,3 +407,23 @@ def test_load_from_samples_requires_unique_posterior_file(monkeypatch, tmp_path)
 
     with pytest.raises(FileNotFoundError, match="Multiple"):
         JAXSEDFit.load(tmp_path)
+
+
+def test_archive_without_disk_settings_keeps_physical_width_and_host_screen(monkeypatch, tmp_path):
+    monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.0))
+    fitter = JAXSEDFit(_minimal_config())
+    fitter.samples = {"log_stellar_mass": np.array([9.8, 10.0])}
+    path = fitter.save(tmp_path)
+    with h5py.File(path, "r+") as handle:
+        config = fitter._read_hdf5_node(handle, "config")
+        del config["agn"]["disk_ebv_half_t_scale"]
+        del config["agn"]["host_screen_on_agn"]
+        del config["galaxy"]["extended_dust_max"]
+        del handle["config"]
+        fitter._write_hdf5_node(handle, "config", config)
+    restored = JAXSEDFit.load(path).config
+    assert restored.agn.host_screen_on_agn
+    assert restored.agn.disk_ebv_half_t_scale is None
+    assert restored.galaxy.extended_dust_max == 10
+    assert restored.prior_config.agn.pl_bend_width is not None
+    assert restored.prior_config.agn.log_pl_bend_width is None

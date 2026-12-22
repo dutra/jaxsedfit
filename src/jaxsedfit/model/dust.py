@@ -135,7 +135,17 @@ def _absorbed_line_luminosity(line_wave, line_lumin, ebv, opt_index, nir_index, 
 
 
 def _apply_biattenuation(
-    wave_rest, gal_spec, agn_spec, ebv_gal, ebv_agn, opt_index, nir_index, norm, lam_break, noll_delta=None
+    wave_rest,
+    gal_spec,
+    agn_spec,
+    ebv_gal,
+    ebv_agn,
+    opt_index,
+    nir_index,
+    norm,
+    lam_break,
+    noll_delta=None,
+    host_screen_on_agn=True,
 ):
     """Apply differential attenuation to host and AGN components.
 
@@ -168,9 +178,18 @@ def _apply_biattenuation(
     noll_delta : float or jax.Array, optional
         Noll et al. (2009) slope ``delta`` for the host screen; None uses the broken
         power law for both screens.
+    host_screen_on_agn : bool
+        True (default): the AGN light also sees the host screen. False: the AGN
+        light sees only ``ebv_agn`` (broken power law).
     """
     curve = _attenuation_curve(wave_rest, opt_index, nir_index, norm, lam_break)
-    if noll_delta is None:
+    if not host_screen_on_agn:
+        if noll_delta is None:
+            gal_att = gal_spec * 10 ** (ebv_gal * curve / -2.5)
+        else:
+            gal_att = gal_spec * 10 ** (ebv_gal * _noll2009_attenuation_curve(wave_rest, noll_delta) / -2.5)
+        agn_att = agn_spec * 10 ** (ebv_agn * curve / -2.5)
+    elif noll_delta is None:
         gal_att = gal_spec * 10 ** (ebv_gal * curve / -2.5)
         agn_att = agn_spec * 10 ** ((ebv_gal + ebv_agn) * curve / -2.5)
     else:

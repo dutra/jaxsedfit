@@ -363,6 +363,7 @@ class GalaxyConfig:
     dust_alpha: float = 2.0
     dust_umin: float = 1.0
     extend_dust: bool = True  # Continue both default E(B-V) densities flat below the break.
+    extended_dust_max: float = 1.0  # Host E(B-V) only, with extend_dust enabled.
 
     def validate(self) -> None:
         """Validate the internal Angstrom wavelength grid and SFH grid."""
@@ -485,6 +486,10 @@ class AGNConfig:
     custom_components: Sequence[Any] | None = None
     custom_line_components: Sequence[Any] | None = None
     components: Sequence[Any] | None = None
+    # Archived fits may include the host screen on the nucleus as well.
+    host_screen_on_agn: bool = False
+    # Optional half-t(4) scale for total AGN E(B-V), truncated at 3.
+    disk_ebv_half_t_scale: float | None = 0.03
 
     def __post_init__(self) -> None:
         """Normalize nested template sections."""

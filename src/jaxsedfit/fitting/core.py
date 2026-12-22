@@ -2788,7 +2788,18 @@ class JAXSEDFit:
             # Preserve the galaxy model in bundles saved before these defaults.
             galaxy = config.setdefault("galaxy", {})
             galaxy.setdefault("extend_dust", False)
+            galaxy.setdefault("extended_dust_max", 10.0)
+            old_disk = "disk_ebv_half_t_scale" not in agn
+            agn.setdefault("host_screen_on_agn", True)
+            agn.setdefault("disk_ebv_half_t_scale", None)
             config = fit_config_from_mapping(config)
+            if old_disk:
+                # Older chains sampled physical width. Never draw a new log width on replay.
+                priors = config.prior_config.agn
+                if priors.pl_slope is None:
+                    priors.pl_slope = dist.TruncatedNormal(-1.85, 0.6, low=-2.7, high=-1.0)
+                if priors.pl_bend_width is None and priors.log_pl_bend_width is None:
+                    priors.pl_bend_width = dist.TruncatedNormal(5.05, 4.95, low=0.1, high=10.0)
         fitter = cls(config)
         samples = payload.get("samples")
         fitter.samples = None if samples is None else {k: np.asarray(v) for k, v in samples.items()}
