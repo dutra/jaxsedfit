@@ -45,3 +45,40 @@ def test_half_t_log_ebv_matches_independent_density_and_cdf():
     for e in (0.01, 0.03, 0.1, 0.2):
         p = (t.cdf(e / scale, 4) - 0.5) / mass
         assert abs(np.mean(draws < e) - p) < 5 * np.sqrt(p * (1 - p) / len(draws))
+
+
+def test_quantile_cancels_prior_cusp_and_preserves_density():
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    from jaxsedfit.model.dustlaw import ExtendedLogEBV
+    prior = ExtendedLogEBV()
+    tr = prior.laplace_transform()
+
+    def density(x):
+        y = tr(x)
+        return prior.log_prob(y) + tr.log_abs_det_jacobian(x, y)
+
+    for x in jnp.linspace(-4., 3., 15):
+        np.testing.assert_allclose(tr.inv(tr(x)), x, atol=3e-5)
+        np.testing.assert_allclose(density(x), -.5*(x*x+np.log(2*np.pi)), atol=1e-5)
+        np.testing.assert_allclose(jax.grad(density)(x), -x, atol=1e-5)
+        np.testing.assert_allclose(jax.hessian(density)(x), -1., atol=1e-5)
+
+
+def test_laplace_refinement_reaches_dust_prior_mode_from_both_sides():
+    import numpyro
+    import numpy as np
+    from jaxsedfit.fitting.refinement import LaplaceRefiner
+    from jaxsedfit.model.dustlaw import ExtendedLogEBV
+
+    prior = ExtendedLogEBV(max_ebv=1.)
+    def model():
+        numpyro.sample("log_ebv_gal", prior)
+
+    refiner = LaplaceRefiner(model)
+    for seed in (.001, .005, .03, .2):
+        point, _, report, (_, h) = refiner.refine({"log_ebv_gal": np.log(seed)})
+        assert report["certified"]
+        np.testing.assert_allclose(point["log_ebv_gal"], prior.laplace_transform()(0.), atol=1e-5)
+        np.testing.assert_allclose(h, [[1.]], atol=1e-5)

@@ -11,6 +11,26 @@ from .constants import GRAHSP_EBV_MIN, GRAHSP_EBV_MAX
 _BREAK = np.log(GRAHSP_EBV_MIN)
 
 
+class DustQuantile:
+    """Normal quantile coordinates for the continuous piecewise dust density."""
+
+    def __init__(self, norm):
+        self.norm = norm
+
+    def __call__(self, x):
+        log_u = jax.scipy.special.log_ndtr(x) + np.log(self.norm)
+        return _BREAK + jnp.where(log_u < 0, log_u, jnp.expm1(log_u))
+
+    def inv(self, y):
+        t = y - _BREAK
+        p = jnp.where(t < 0, jnp.exp(t), 1 + t) / self.norm
+        return jax.scipy.special.ndtri(p)
+
+    def log_abs_det_jacobian(self, x, y):
+        return (-0.5 * (x*x + np.log(2*np.pi))
+                - jnp.minimum(y - _BREAK, 0.) + np.log(self.norm))
+
+
 class ExtendedLogEBV(dist.Distribution):
     """Log E(B-V) with constant linear density below the usual lower bound.
 
@@ -31,6 +51,10 @@ class ExtendedLogEBV(dist.Distribution):
     @property
     def support(self):
         return constraints.less_than(self.upper)
+
+    def laplace_transform(self):
+        """Avoid a cusp at the dust break in the Laplace prior potential."""
+        return DustQuantile(self.norm)
 
     def sample(self, key, sample_shape=()):
         # Avoid evaluating log(0) even for a zero-valued uniform draw.
