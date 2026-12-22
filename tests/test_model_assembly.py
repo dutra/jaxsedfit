@@ -469,9 +469,23 @@ def test_untied_stellar_and_nebular_metallicity_can_differ(monkeypatch):
     assert _site(tr, "gal_lgmet_fit") == pytest.approx(np.log10(0.019))
 
 
-def test_default_extinction_priors_match_grahsp_log_uniform_support(monkeypatch):
+def test_default_extinction_priors_extend_to_zero(monkeypatch):
+    from jaxsedfit.model.dustlaw import ExtendedLogEBV
+
     _patch_ssp(monkeypatch)
-    context = build_model_context(_cfg())
+    tr = _deterministic_trace(build_model_context(_cfg()), _fixed_component_data())
+    for key in ("log_ebv_gal", "log_ebv_agn"):
+        prior = tr[key]["fn"]
+        assert isinstance(prior, ExtendedLogEBV)
+        assert np.isfinite(prior.log_prob(np.log(0.001)))
+        assert np.isneginf(prior.log_prob(np.log(11.0)))
+
+
+def test_unextended_extinction_priors_match_grahsp_log_uniform_support(monkeypatch):
+    _patch_ssp(monkeypatch)
+    cfg = _cfg()
+    cfg.galaxy.extend_dust = False
+    context = build_model_context(cfg)
 
     tr = _deterministic_trace(context, _fixed_component_data())
 

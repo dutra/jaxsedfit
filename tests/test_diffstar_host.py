@@ -831,6 +831,9 @@ def test_fit_map_plot_init_plots_both_staged_map_solutions(monkeypatch):
         lambda median, **kwargs: calls.append((median, kwargs)),
     )
 
+    # This plotting fixture has no model context. Stub the preliminary
+    # search just as we stub the two optimization stages above.
+    monkeypatch.setattr("jaxsedfit.fitting.screen.screen", lambda model, seed, starts: {})
     fitter.fit_map(progress_bar=False)
 
     assert [call[1]["attr_prefix"] for call in calls] == ["init_stage1", "init_stage2"]
