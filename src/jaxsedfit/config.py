@@ -679,6 +679,17 @@ class LikelihoodConfig:
     # sets a fixed width.
     fit_spectrum_agn_variability: bool = False
     spectrum_agn_variability_prior_sigma_dex: float | None = None
+    # Fixed variance floors of the "reference" chi-square diagnostics
+    # (``*_chi2_ref`` sites). They do not enter the likelihood. The spectral
+    # reference uses err**2 + (reference_spectrum_floor * |model|)**2; the
+    # photometric reference uses the photometric likelihood's variance with
+    # the systematic and AGN-mismatch widths fixed to the values below
+    # instead of their fitted values. Being independent of any fitted noise
+    # parameter, these statistics keep one meaning across model versions and
+    # are suited to quality cuts.
+    reference_spectrum_floor: float = 0.08
+    reference_photometry_floor: float = 0.10
+    reference_agn_floor: float = 0.15
 
 @dataclass
 class InferenceConfig:
