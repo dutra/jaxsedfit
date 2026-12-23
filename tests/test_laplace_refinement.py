@@ -1,3 +1,4 @@
+import jax
 import jax.numpy as jnp
 import numpy as np
 import numpyro
@@ -80,3 +81,28 @@ def test_wall_of_a_curved_valley_is_not_certified():
     x, _ = refiner._newton(x, evaluate, curvature)
     assert refiner._check(x, evaluate, curvature)[3]["certified"]
     assert x[0] == pytest.approx(-.149436, abs=1e-5)
+
+
+def test_capture_lookup_has_no_slope_jump_at_grid_points():
+    from jaxsedfit.context.spectral_data import (
+        SPEC_CAPTURE_LOG_R_GRID as grid, smooth_table_lookup, spectral_aperture_capture_tables,
+    )
+
+    row = jnp.asarray(spectral_aperture_capture_tables([2.], [1.5], ["psf"])[0][0])
+    lookup = jax.vmap(lambda x: smooth_table_lookup(x, grid, row))
+    slope = jax.vmap(jax.grad(lambda x: smooth_table_lookup(x, grid, row)))
+    nodes = jnp.asarray(grid[60:200])
+    np.testing.assert_allclose(lookup(nodes), row[60:200], atol=1e-12)
+    np.testing.assert_allclose(slope(nodes - 1e-9), slope(nodes + 1e-9), atol=1e-7)
+    middle = nodes[:-1] + .5 * (grid[1] - grid[0])
+    np.testing.assert_allclose(lookup(middle), np.interp(middle, grid, row), atol=3e-4)
+    np.testing.assert_allclose(lookup(jnp.array([-50., 50.])), [row[0], row[-1]], atol=1e-12)
+
+
+def test_host_kernel_has_no_cusp_where_the_template_resolution_is_reached():
+    from jaxsedfit.spectral.model import host_kernel_sigma_kms
+
+    slope = jax.vmap(jax.grad(lambda s: host_kernel_sigma_kms(s, 60., 2.5, 3500.)))
+    dispersion = jnp.arange(5., 200., .05)
+    assert np.max(np.abs(np.diff(slope(dispersion)))) < .02
+    assert np.max(slope(dispersion)) < 3.

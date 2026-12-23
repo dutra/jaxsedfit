@@ -281,6 +281,8 @@ def combine_gaussian_sigma(intrinsic_sigma, instrumental_sigma):
 
 
 DEFAULT_SSP_TEMPLATE_FWHM_ANGSTROM = 2.5
+# Width of the smooth transition of the stellar kernel to zero; well below an SDSS pixel (69 km/s).
+_KERNEL_SMOOTHING_KMS = 30.0
 
 
 def host_kernel_sigma_kms(gal_sigma_kms, sigma_inst_kms, template_fwhm_angstrom, rest_wave_ref):
@@ -289,9 +291,11 @@ def host_kernel_sigma_kms(gal_sigma_kms, sigma_inst_kms, template_fwhm_angstrom,
     Observed starlight is broadened by the stellar velocity dispersion and the
     instrument, but the SSP templates already carry their own spectral resolution
     (MILES-based FSPS: 2.5 A FWHM). The template kernel is therefore
-    ``sqrt(sigma*^2 + sigma_inst^2 - sigma_template^2)``, floored near zero where the
-    template is coarser than the data can resolve. Without an instrumental width
-    (resolving power unknown) the fitted dispersion stays an effective broadening.
+    ``sqrt(sigma*^2 + sigma_inst^2 - sigma_template^2)``, falling smoothly to zero
+    where the template is coarser than the data can resolve. A hard floor would put
+    a cusp in the likelihood at the dispersion where the difference vanishes. Without
+    an instrumental width (resolving power unknown) the fitted dispersion stays an
+    effective broadening.
 
     Parameters
     ----------
@@ -308,7 +312,8 @@ def host_kernel_sigma_kms(gal_sigma_kms, sigma_inst_kms, template_fwhm_angstrom,
     if template_fwhm_angstrom is None:
         return combined
     sigma_template_kms = C_KMS * float(template_fwhm_angstrom) / 2.354820045 / rest_wave_ref
-    corrected = jnp.sqrt(jnp.maximum(jnp.square(combined) - jnp.square(sigma_template_kms), 1.0e-6))
+    excess = jnp.square(combined) - jnp.square(sigma_template_kms)
+    corrected = jnp.sqrt(0.5 * (excess + jnp.hypot(excess, _KERNEL_SMOOTHING_KMS**2)))
     return jnp.where(jnp.asarray(sigma_inst_kms) > 0.0, corrected, combined)
 
 

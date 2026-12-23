@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+import jax.numpy as jnp
 import numpy as np
 
 from ..config import FitConfig
@@ -13,6 +14,21 @@ C_KMS = 299792.458
 
 # ln host capture scale (arcsec) grid of ``ModelContext.spec_host_capture_table``.
 SPEC_CAPTURE_LOG_R_GRID = np.linspace(np.log(1.0e-3), np.log(1.0e3), 241)
+
+
+def smooth_table_lookup(x, grid, values):
+    """Cubic (Catmull-Rom) lookup of ``values`` on the uniform ``grid``, constant outside.
+
+    The slope is continuous at the grid points. With linear interpolation it
+    jumps there, which puts false minima of the fit on grid points, where
+    neither the gradient nor the Hessian describes the posterior.
+    """
+    last = len(grid) - 1
+    t = jnp.clip((x - grid[0]) * last / (grid[-1] - grid[0]), 0.0, last)
+    i = jnp.clip(jnp.floor(t).astype(int), 0, last - 1)
+    d = t - i
+    a, b, c, e = (values[jnp.clip(i + k, 0, last)] for k in (-1, 0, 1, 2))
+    return b + 0.5 * d * (c - a + d * (2 * a - 5 * b + 4 * c - e + d * (3 * (b - c) + e - a)))
 
 
 def _seeing_aperture_capture(host_scale_arcsec, aperture_radius_arcsec, psf_fwhm_arcsec, n_quad=256):

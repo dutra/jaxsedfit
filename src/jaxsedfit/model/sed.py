@@ -1105,11 +1105,11 @@ def evaluate_photometric_state(
         )
         # Per-spectrum host capture, tabulated at preload in ln host scale (the
         # aperture blurred by the seeing when both are known).
-        from ..context.spectral_data import SPEC_CAPTURE_LOG_R_GRID
+        from ..context.spectral_data import SPEC_CAPTURE_LOG_R_GRID, smooth_table_lookup
 
         spec_capture_table = jnp.asarray(context.spec_host_capture_table, dtype=jnp.float64)
         spec_capture_raw = jax.vmap(
-            lambda row: jnp.interp(log_host_capture_scale_arcsec, jnp.asarray(SPEC_CAPTURE_LOG_R_GRID), row)
+            lambda row: smooth_table_lookup(log_host_capture_scale_arcsec, SPEC_CAPTURE_LOG_R_GRID, row)
         )(spec_capture_table) if spec_capture_table.shape[0] else jnp.ones_like(spec_spatial_scale_arcsec)
         spec_scale_valid = jnp.isfinite(spec_spatial_scale_arcsec) & (spec_spatial_scale_arcsec > 0.0)
         spec_host_capture_fraction_by_spectrum = jnp.where(spec_scale_valid, spec_capture_raw, 1.0)
