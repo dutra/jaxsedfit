@@ -365,13 +365,13 @@ class GalaxyConfig:
     extend_dust: bool = True  # Continue both default E(B-V) densities flat below the break.
     extended_dust_max: float = 1.0  # Host E(B-V) only, with extend_dust enabled.
     # Host response of PSF photometry (bands with a PSF FWHM and no aperture
-    # diameter). "circular" (default): the host fraction inside a circular
+    # diameter). "gaussian_fit" (default): the host fraction recovered by fitting
+    # a centered Gaussian PSF under uniform pixel noise, 1 - a exp(a) E1(a) with
+    # a = R**2 / (4 sigma**2). "circular": the host fraction inside a circular
     # aperture of radius sqrt(2) sigma, 2 sigma**2 / (2 sigma**2 + R**2).
-    # "gaussian_fit": the host fraction recovered by fitting a centered Gaussian
-    # PSF under uniform pixel noise, 1 - a exp(a) E1(a) with a = R**2 / (4 sigma**2).
     # R is the fitted host scale (log_host_capture_scale_arcsec). Aperture
     # photometry and spectroscopic apertures are not affected.
-    psf_host_response: str = "circular"
+    psf_host_response: str = "gaussian_fit"
 
     def validate(self) -> None:
         """Validate the internal Angstrom wavelength grid and SFH grid."""

@@ -1,11 +1,11 @@
 """Host response of PSF photometry: ``galaxy.psf_host_response``.
 
-"circular" (default) captures the host light inside a circular aperture of
-radius sqrt(2) sigma. "gaussian_fit" uses the fraction of the host flux that a
+"circular" captures the host light inside a circular aperture of
+radius sqrt(2) sigma. "gaussian_fit" (default) uses the fraction of the host flux that a
 centered Gaussian PSF fit recovers under uniform pixel noise,
 ``1 - a exp(a) E1(a)`` with ``a = R**2 / (4 sigma**2)``. The switch acts on PSF
 bands only: aperture bands, total-flux bands and the spectroscopic apertures
-are unchanged, and the default reproduces the previous model exactly.
+are unchanged.
 """
 
 import jax
@@ -128,7 +128,7 @@ def test_gaussian_capture_fraction_uses_psf_sigma_and_keeps_invalid_radius_conve
 
 
 def test_config_default_and_validation():
-    assert GalaxyConfig().psf_host_response == "circular"
+    assert GalaxyConfig().psf_host_response == "gaussian_fit"
     cfg = GalaxyConfig(psf_host_response=" Gaussian_Fit ")
     cfg.validate()
     assert cfg.psf_host_response == "gaussian_fit"
@@ -240,12 +240,12 @@ def test_switch_changes_only_psf_band_host_capture(fake_ssp, host_scale):
     _, gauss = _trace(_cfg("gaussian_fit"), draw)
 
     assert context.photometry_psf_scale.tolist() == PSF_BANDS.tolist()
-    # Default and explicit "circular" are the same model, bit for bit.
+    # Default and explicit "gaussian_fit" are the same model, bit for bit.
     for site in SITES:
-        np.testing.assert_array_equal(_value(circular, site), _value(default_again, site), err_msg=site)
+        np.testing.assert_array_equal(_value(gauss, site), _value(default_again, site), err_msg=site)
         np.testing.assert_array_equal(_value(default_again, site), _value(base, site), err_msg=site)
     for site in ("photometry_loglike", "spectroscopy_loglike_factor"):
-        assert float(circular[site]["fn"].log_factor) == float(base[site]["fn"].log_factor), site
+        assert float(gauss[site]["fn"].log_factor) == float(base[site]["fn"].log_factor), site
     assert float(gauss["spectroscopy_loglike_factor"]["fn"].log_factor) == float(circular["spectroscopy_loglike_factor"]["fn"].log_factor)
     assert float(gauss["photometry_loglike"]["fn"].log_factor) != float(circular["photometry_loglike"]["fn"].log_factor)
 
