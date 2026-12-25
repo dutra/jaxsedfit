@@ -388,7 +388,7 @@ def evaluate_photometric_state(
             value_key="pl_bend_loc",
             log_key="log_pl_bend_loc",
             default_value_distribution=dist.TruncatedNormal(
-                GRAHSP_PL_BEND_LOC_A,
+                900.0,
                 500.0,
                 low=GRAHSP_PL_BEND_LOC_LOW_A,
                 high=GRAHSP_PL_BEND_LOC_HIGH_A,
@@ -406,7 +406,7 @@ def evaluate_photometric_state(
                 high=GRAHSP_PL_BEND_WIDTH_HIGH,
             ),
             default_log_distribution=dist.TruncatedNormal(
-                np.log(1.25), 0.50, low=np.log(GRAHSP_PL_BEND_WIDTH_LOW), high=np.log(GRAHSP_PL_BEND_WIDTH_HIGH)
+                np.log(0.9), 0.70, low=np.log(GRAHSP_PL_BEND_WIDTH_LOW), high=np.log(GRAHSP_PL_BEND_WIDTH_HIGH)
             ),
             default_to_log=True,
         )

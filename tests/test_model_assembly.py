@@ -803,7 +803,10 @@ def test_agn_disk_defaults_match_grahsp_support(monkeypatch):
     bend_loc_prior = tr["pl_bend_loc"]["fn"]
     bend_width_prior = tr["log_pl_bend_width"]["fn"]
     assert np.isclose(slope_prior.base_dist.loc, -2.33)
-    assert np.isclose(bend_width_prior.base_dist.loc, np.log(1.25))
+    assert np.isclose(bend_loc_prior.base_dist.loc, 900.0)
+    assert np.isclose(bend_loc_prior.base_dist.scale, 500.0)
+    assert np.isclose(bend_width_prior.base_dist.loc, np.log(0.9))
+    assert np.isclose(bend_width_prior.base_dist.scale, 0.70)
     assert np.isclose(slope_prior.low, -2.7)
     assert np.isclose(slope_prior.high, -1.0)
     assert np.isclose(bend_loc_prior.low, 500.0)

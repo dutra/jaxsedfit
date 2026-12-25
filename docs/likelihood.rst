@@ -327,9 +327,9 @@ marked "fixed" is not fitted unless you give it a prior.
    * - ``uv_slope``
      - Fixed at 0, as in GRAHSP
    * - ``pl_bend_loc``
-     - Normal(1000, 500) Å truncated to [500, 1500] Å
+     - Normal(900, 500) Å truncated to [500, 1500] Å
    * - ``pl_bend_width``
-     - Normal(5.05, 4.95) truncated to [0.1, 10]
+     - ln(width) Normal(ln 0.9, 0.7), width truncated to [0.1, 10]
    * - ``pl_cutoff``
      - Fixed at 10\ :sup:`5` Å
    * - ``ebv_agn``
