@@ -457,6 +457,7 @@ def _evaluate_spectral_components(
         feii_basis_mean_weights=feii_basis_mean_weights,
         balmer_velocity_kms_default=DEFAULT_BALMER_VEL_KMS,
         balmer_velocity_kms_max=BALMER_VEL_KMS_MAX,
+        balmer_velocity_sigma_high=cfg.agn.balmer_velocity_sigma_high,
         broadening_convolution=spectral_cfg.broadening_convolution,
         fixed_narrow_fwhm_kms=fixed_narrow_fwhm_kms,
         fixed_narrow_amp_scale=fixed_narrow_amp_scale,

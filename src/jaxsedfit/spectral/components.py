@@ -141,6 +141,7 @@ class SpectralComponentConfig:
     # erase the 3646 Angstrom edge and stand in for continuum misfit.
     balmer_velocity_kms_default: float = BALMER_VEL_KMS_DEFAULT
     balmer_velocity_kms_max: float = BALMER_VEL_KMS_MAX
+    balmer_velocity_sigma_high: float | None = None
     broadening_convolution: str = "fft"
     feii_fnu_pivot_rest: float | None = None
     # Reference weights of a K-component Fe II basis, shape (K,); None gives
@@ -1120,12 +1121,19 @@ def evaluate_joint_spectral_components(
             f"{site_prefix}_balmer_tau",
             dist.LogNormal(jnp.log(1.0), 0.5),
         )
-        balmer_vel = _sample_standardizable_feature_prior(
-            f"{site_prefix}_balmer_vel",
-            TruncatedLogNormal(
-                jnp.log(max(cfg.balmer_velocity_kms_default, 1.0)), 0.4, cfg.balmer_velocity_kms_max
-            ),
-        )
+        balmer_vel_center = jnp.log(max(cfg.balmer_velocity_kms_default, 1.0))
+        if cfg.balmer_velocity_sigma_high is None:
+            balmer_vel_prior = TruncatedLogNormal(balmer_vel_center, 0.4, cfg.balmer_velocity_kms_max)
+        else:
+            balmer_vel_prior = dist.LogNormal(balmer_vel_center, 0.4)
+        balmer_vel = _sample_standardizable_feature_prior(f"{site_prefix}_balmer_vel", balmer_vel_prior)
+        if cfg.balmer_velocity_sigma_high is not None:
+            # Turn the width above the center into balmer_velocity_sigma_high.
+            above = jnp.maximum(jnp.log(balmer_vel) - balmer_vel_center, 0.0)
+            numpyro.factor(
+                f"{site_prefix}_balmer_vel_upper_side",
+                -0.5 * above**2 * (1.0 / cfg.balmer_velocity_sigma_high**2 - 1.0 / 0.4**2),
+            )
         # Balmer broadening is a velocity sigma; add the instrumental sigma in quadrature.
         balmer_flambda_shape = _broaden_per_instrument(
             lambda sigma_inst: _balmer_continuum_jax(

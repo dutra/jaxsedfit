@@ -1134,16 +1134,23 @@ def evaluate_photometric_state(
         host_capture_fraction = jnp.ones_like(pred_fluxes_raw)
         spec_host_capture_fraction_by_spectrum = jnp.ones_like(spec_spatial_scale_arcsec)
     host_capture_source_fluxes = host_fluxes_total + host_dust_fluxes_total
+    # AGN narrow lines are captured like the host (extended, default) or like the nucleus (point_like).
+    narrow_lines_point_like = str(cfg.agn.narrow_line_spatial).strip().lower() == "point_like"
+    narrow_capture_fraction = jnp.ones_like(host_capture_fraction) if narrow_lines_point_like else host_capture_fraction
     agn_narrow_line_fluxes_total = jnp.zeros_like(pred_fluxes_raw)
     if host_capture_enabled and fit_agn and include_sed_agn_features:
         if correct_agn_line_photometry:
             agn_narrow_line_fluxes_total = local_narrow_line_fluxes
         else:
             agn_narrow_line_fluxes_total = band_fluxes(line_nl_att_rest)
-    extended_capture_source_fluxes = host_capture_source_fluxes + agn_narrow_line_fluxes_total
+    extended_capture_source_fluxes = (
+        host_capture_source_fluxes
+        if narrow_lines_point_like
+        else host_capture_source_fluxes + agn_narrow_line_fluxes_total
+    )
     host_fluxes = host_fluxes_total * host_capture_fraction
     captured_host_dust_fluxes = host_dust_fluxes_total * host_capture_fraction
-    captured_agn_narrow_line_fluxes = agn_narrow_line_fluxes_total * host_capture_fraction
+    captured_agn_narrow_line_fluxes = agn_narrow_line_fluxes_total * narrow_capture_fraction
     captured_extended_source_fluxes = extended_capture_source_fluxes * host_capture_fraction
     pred_fluxes = (
         pred_fluxes_raw
@@ -1465,10 +1472,26 @@ def evaluate_photometric_state(
                 feii_basis_mean_weights=feii_basis_mean_weights,
             )
             spectral_cfg = cfg.agn
+            if spectral_cfg.fit_balmer_continuum and spectral_cfg.balmer_continuum_ratio_limit is not None:
+                pixel = jnp.argmin(jnp.abs(spec_wave_obs / (1.0 + redshift) - 3000.0))
+                log_ratio = jnp.log(jnp.maximum(spectral_components["balmer"][pixel], 1.0e-12)) - jnp.log(
+                    jnp.maximum(spec_disk_model_fluxes[pixel], 1.0e-12)
+                )
+                above = jnp.maximum(log_ratio - np.log(spectral_cfg.balmer_continuum_ratio_limit), 0.0)
+                numpyro.factor(
+                    "balmer_continuum_ratio_penalty", -0.5 * (above / spectral_cfg.balmer_continuum_ratio_sigma) ** 2
+                )
             if host_capture_enabled and bool(
                 spectral_cfg.fit_lines and include_spectral_lines
             ):
                 spec_capture_at_pixel = spec_host_capture_fraction_by_spectrum[spec_spectrum_index]
+                if narrow_lines_point_like:
+                    # Point-source capture of each spectrum (1 for point-source calibrated spectra).
+                    spec_capture_at_pixel = (
+                        jnp.asarray(agn_capture)[spec_spectrum_index]
+                        if agn_capture.size and np.any(agn_capture < 1.0)
+                        else jnp.ones_like(spec_capture_at_pixel)
+                    )
                 spectral_line_model_aperture = _apply_extended_capture(
                     spectral_components["lines"],
                     spectral_components["line_narrow"],
@@ -1567,7 +1590,7 @@ def evaluate_photometric_state(
             spectral_narrow_photometry_total = _project_spectral_line_state_filters(
                 context, spectral_state, redshift, broad_only=False, component_weight=component_weight
             )
-            spectral_narrow_photometry = spectral_narrow_photometry_total * host_capture_fraction
+            spectral_narrow_photometry = spectral_narrow_photometry_total * narrow_capture_fraction
             spectral_line_photometry = spectral_broad_photometry + spectral_narrow_photometry
             spectral_custom_broad_photometry = jnp.zeros_like(pred_fluxes)
             spectral_custom_narrow_photometry_total = jnp.zeros_like(pred_fluxes)
@@ -1598,7 +1621,7 @@ def evaluate_photometric_state(
                     ),
                 )
             spectral_custom_narrow_photometry = (
-                spectral_custom_narrow_photometry_total * host_capture_fraction
+                spectral_custom_narrow_photometry_total * narrow_capture_fraction
             )
             spectral_feii_photometry, spectral_extrapolated_feii_photometry, spectral_balmer_photometry = _project_spectral_smooth_state_filters(
                 context,
@@ -1655,7 +1678,7 @@ def evaluate_photometric_state(
                     luminosity_distance_m,
                     igm,
                 )
-                spectral_extrapolated_narrow_photometry = spectral_extrapolated_narrow_total * host_capture_fraction
+                spectral_extrapolated_narrow_photometry = spectral_extrapolated_narrow_total * narrow_capture_fraction
             shared_spectral_photometry = (
                 spectral_line_photometry
                 + spectral_custom_continuum_photometry
@@ -1906,7 +1929,7 @@ def evaluate_photometric_state(
             line_nl_fluxes = local_narrow_line_fluxes
             line_fluxes = line_bl_fluxes + line_nl_fluxes
         if host_capture_enabled and fit_agn and include_sed_agn_features:
-            agn_fluxes = _apply_extended_capture(agn_fluxes, agn_narrow_line_fluxes_total, host_capture_fraction)
+            agn_fluxes = _apply_extended_capture(agn_fluxes, agn_narrow_line_fluxes_total, narrow_capture_fraction)
             line_nl_fluxes = captured_agn_narrow_line_fluxes
             line_fluxes = line_bl_fluxes + line_nl_fluxes
     else:
@@ -1920,7 +1943,7 @@ def evaluate_photometric_state(
         else:
             agn_fluxes = jnp.zeros_like(pred_fluxes)
         if host_capture_enabled and fit_agn and include_sed_agn_features and need_agn_fluxes:
-            agn_fluxes = _apply_extended_capture(agn_fluxes, agn_narrow_line_fluxes_total, host_capture_fraction)
+            agn_fluxes = _apply_extended_capture(agn_fluxes, agn_narrow_line_fluxes_total, narrow_capture_fraction)
         if need_trans_fluxes:
             direct_attenuated_fluxes = band_fluxes(direct_attenuated_rest)
             direct_intrinsic_fluxes = band_fluxes(direct_intrinsic_rest)

@@ -17,7 +17,7 @@ import numpy as np
 import numpyro.distributions as dist
 
 from .spectral.contract import SpectrumConfig
-from .spectral.reparameterization import TruncatedLogNormal
+from .spectral.reparameterization import SplitNormal, TruncatedLogNormal
 
 
 @dataclass
@@ -477,6 +477,22 @@ class AGNConfig:
     use_smart_line_priors: bool = True
     fit_spectrum_tilt: bool = True
     spectrum_calibration_on_all_light: bool = True
+    # Spatial extent of the AGN narrow-line emission in apertures (with the host capture model).
+    # "extended" (default): narrow lines are captured like the host, by the host capture fraction of
+    # each photometric band and spectrum. "point_like": the narrow-line region is compact compared
+    # with the PSF; narrow lines are captured like the nucleus (fraction 1 in the photometry, the
+    # point-source capture in the spectra), so their total flux holds no light outside the fiber
+    # beyond the PSF. Narrow lines stay constant (outside the variable AGN flux) either way.
+    narrow_line_spatial: str = "extended"
+    # Width in ln of the prior on the spectral Balmer-continuum velocity above its center. None
+    # (default): log-normal of width 0.4 with a hard upper limit. A value replaces the width on
+    # the upper side and removes the limit; the center and the lower side stay the same.
+    balmer_velocity_sigma_high: float | None = None
+    # Soft upper limit on the Balmer continuum in the spectrum, as its flux over the disk flux at the
+    # spectral pixel nearest rest 3000 Angstrom (both as seen, with dust). Above the ratio, ln(ratio)
+    # gets a half-normal penalty of width balmer_continuum_ratio_sigma. None (default): no penalty.
+    balmer_continuum_ratio_limit: float | None = None
+    balmer_continuum_ratio_sigma: float = 0.35
     line_flux_scale_mjy: float = 1.0
     # Velocity margin [km/s] around the spectral coverage used to activate
     # spectral Fe II / line-table coverage ranges and to bookkeep the native SED
@@ -546,6 +562,15 @@ class AGNConfig:
 
     def validate(self) -> None:
         """Validate inline template units and array shapes."""
+        self.narrow_line_spatial = str(self.narrow_line_spatial).strip().lower()
+        if self.narrow_line_spatial not in {"extended", "point_like"}:
+            raise ValueError("agn.narrow_line_spatial must be one of: 'extended', 'point_like'.")
+        for name in ("balmer_velocity_sigma_high", "balmer_continuum_ratio_limit", "balmer_continuum_ratio_sigma"):
+            value = getattr(self, name)
+            if value is None and name != "balmer_continuum_ratio_sigma":
+                continue
+            if value is None or not np.isfinite(value) or value <= 0:
+                raise ValueError(f"agn.{name} must be positive.")
         allowed_units = {"angstrom", "angstroms", "aa", "a", "nm", "nanometer", "nanometers", "um", "micron", "microns"}
         if self.feii_template.wave is None and str(self.feii_template.name) in _REMOVED_FEII_TEMPLATE_NAMES:
             _check_feii_template_name(self.feii_template.name)
@@ -828,6 +853,13 @@ def _numpyro_distribution_to_mapping(value: Any) -> dict[str, Any] | None:
         Candidate NumPyro distribution instance. Unsupported non-distribution
         objects return ``None``.
     """
+    if isinstance(value, SplitNormal):
+        return {
+            "dist": "SplitNormal",
+            "loc": _scalar_or_list(value.loc),
+            "scale_low": _scalar_or_list(value.scale_low),
+            "scale_high": _scalar_or_list(value.scale_high),
+        }
     if isinstance(value, TruncatedLogNormal):
         return {
             "dist": "TruncatedLogNormal",
@@ -911,6 +943,8 @@ def _mapping_to_numpyro_distribution(value: Mapping[str, Any]) -> dist.Distribut
         )
     if family in {"lognormal", "log-normal", "log_normal"}:
         return dist.LogNormal(value.get("loc", 0.0), value.get("scale", 1.0))
+    if family == "splitnormal":
+        return SplitNormal(value.get("loc", 0.0), value.get("scale_low", 1.0), value.get("scale_high", 1.0))
     if family == "truncatedlognormal":
         return TruncatedLogNormal(value.get("loc", 0.0), value.get("scale", 1.0), value.get("high", np.inf))
     if family in {"halfnormal", "half_normal"}:
