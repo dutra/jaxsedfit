@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 
 import h5py
+import jax
+import jax.numpy as jnp
 import numpy as np
 import numpyro
 import numpyro.distributions as dist
@@ -62,6 +64,34 @@ def test_invalid_start_cannot_win(monkeypatch, all_bad):
         fit.fit_map(staged=False, steps=3)
         assert fit.map_result["best_start"] == 2
         assert [s["finite"] for s in fit.map_result["starts"]] == [False, False, True, True]
+
+
+def test_diverged_start_is_skipped_not_raised(monkeypatch):
+    """A start whose final point gives an invalid distribution must not end the fit."""
+    monkeypatch.setattr(core, "build_model_context", lambda cfg: SimpleNamespace(mw_ebv=0.))
+    cfg = _minimal_config()
+    cfg.inference.seed = 3
+    fit = JAXSEDFit(cfg)
+
+    def toy():
+        x = numpyro.sample("x", dist.Normal(0., 1.))
+        numpyro.sample("y", dist.Normal(0., jnp.exp(x)), obs=0.5)
+
+    run_steps = core._run_svi_steps
+
+    def diverge_first(svi, rng_key, num_steps, **kwargs):
+        result = run_steps(svi, rng_key, num_steps, **kwargs)
+        if (np.asarray(rng_key) == np.asarray(jax.random.PRNGKey(3))).all():
+            bad = jax.tree.map(lambda v: v * jnp.nan if jnp.issubdtype(v.dtype, jnp.floating) else v, result.state)
+            result = result._replace(params=svi.get_params(bad), state=bad)
+        return result
+
+    monkeypatch.setattr(core, "_run_svi_steps", diverge_first)
+    monkeypatch.setattr(fit, "_model", toy)
+    with numpyro.validation_enabled():
+        fit.fit_map(steps=3, staged=False, progress_bar=False)
+    assert [start["finite"] for start in fit.map_result["starts"]] == [False, True, True, True]
+    assert fit.map_result["best_start"] > 0
 
 
 def test_refined_laplace_recovers_gaussian_after_one_adam_step(monkeypatch, tmp_path):

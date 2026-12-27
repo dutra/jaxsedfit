@@ -1565,8 +1565,12 @@ class JAXSEDFit:
         svi_result = _run_svi_steps(svi, rng_key, steps, progress_bar=progress_bar, updates=updates)
         median = guide.median(svi_result.params)
         # SVI.update returns the loss *before* its parameter update. Score
-        # the actual final point under the full model for selection.
-        return svi_result, median, float(svi.evaluate(svi_result.state))
+        # the actual final point under the full model for selection. Without
+        # validation, a start that diverged scores NaN and is skipped instead
+        # of ending the whole fit.
+        with numpyro.validation_enabled(False):
+            score = float(svi.evaluate(svi_result.state))
+        return svi_result, median, score
 
     def fit_map(
         self,
