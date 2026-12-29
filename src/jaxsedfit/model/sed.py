@@ -27,6 +27,7 @@ from .agn_variability import (
     _sample_spectrum_agn_variability,
 )
 from .aperture import _apply_extended_capture, _gaussian_psf_fit_capture_fraction, _host_capture_fraction
+from .broad_lines import BROAD_LINE_GROUPS, _group_broad_line_fluxes, _spectral_broad_group_fluxes
 from .constants import (
     AGN_BOLOMETRIC_CORRECTION_5100,
     BALMER_VEL_KMS_MAX,
@@ -131,6 +132,18 @@ from .stellar import (
     _young_host_rest_on_basis,
 )
 from .utils import _bool_to_jnp, _np_to_jnp, _safe_log10
+
+
+def _stellar_to_disk_uv_log_weight(stellar_uv, disk_uv, scale):
+    """Stable logarithmic form of the soft ratio weight at one wavelength."""
+    dtype = jnp.result_type(stellar_uv, disk_uv, jnp.float32)
+    # Physical model operates in float64 (the tested floor is 1e-100).
+    # Retain a representable positive floor if a lower-precision caller uses
+    # this numerical operation in isolation.
+    floor = jnp.maximum(jnp.asarray(1.0e-100, dtype=dtype), jnp.finfo(dtype).tiny)
+    log_ratio = jnp.log(jnp.maximum(stellar_uv, floor)) - jnp.log(jnp.maximum(disk_uv, floor))
+    log_weight = -jnp.logaddexp(0.0, 2.0 * (log_ratio - jnp.log(scale)))
+    return log_ratio, log_weight
 
 
 def evaluate_photometric_state(
@@ -905,11 +918,34 @@ def evaluate_photometric_state(
     attenuation_curve = _attenuation_curve(rest_wave, -1.2, -3.0, 1.2, GRAHSP_BIATTENUATION_BREAK_A)
     gal_att_factor = 10 ** (_screen_magnitudes(host_screen, rest_wave, attenuation_curve) / -2.5)
     agn_att_factor = 10 ** (_screen_magnitudes(agn_screen, rest_wave, attenuation_curve) / -2.5)
+    # Stellar-only escaping UV per surviving stellar mass. Use the shared rest
+    # grid after the stellar dust screens, excluding nebular absorption and
+    # emission. This
+    # prior belongs to the host state, once for the entire joint likelihood.
+    uv_scale = cfg.galaxy.stellar_escaping_uv_specific_rate_scale_gyr_inv
+    if fit_host and uv_scale is not None:
+        escaping_uv_w = 2800.0 * jnp.interp(2800.0, rest_wave, host_rest * gal_att_factor)
+        specific_rate = (
+            (3.3 * 1.09e-10 * 1e9 / 3.828e26) * escaping_uv_w / 10.0**host_state["log_stellar_mass"]
+        )
+        numpyro.deterministic("stellar_escaping_uv_specific_rate_gyr_inv", specific_rate)
+        numpyro.factor("stellar_escaping_uv_specific_rate_prior", -specific_rate / uv_scale)
     host_stellar_att_rest = (host_rest + nebular["absorption_rest"]) * gal_att_factor
     nebular_att_rest = nebular["emission_rest"] * gal_att_factor
     nebular_lines_att_rest = nebular["lines_rest"] * gal_att_factor
     nebular_continuum_att_rest = nebular["continuum_rest"] * gal_att_factor
     disk_att_rest = disk_rest * agn_att_factor
+    # The two attenuated continua are on the same native rest-frame grid.
+    # Use stellar light before nebular absorption/emission, and only the disk
+    # (no torus, Fe II, Balmer or lines). Neither aperture nor IGM enters.
+    ratio_scale = cfg.galaxy.stellar_to_nuclear_disk_uv_ratio_scale
+    if fit_host and fit_agn and ratio_scale is not None:
+        stellar_uv = jnp.interp(2800.0, rest_wave, host_rest * gal_att_factor)
+        disk_uv = jnp.interp(2800.0, rest_wave, disk_att_rest)
+        log_ratio, log_weight = _stellar_to_disk_uv_log_weight(stellar_uv, disk_uv, ratio_scale)
+        numpyro.deterministic("stellar_to_nuclear_disk_uv_log_ratio", log_ratio)
+        numpyro.deterministic("stellar_uv_fraction_of_stellar_and_disk", jnp.exp(-jnp.logaddexp(0.0, -log_ratio)))
+        numpyro.factor("stellar_to_nuclear_disk_uv_ratio_prior", log_weight)
     # The compact torus is seen through the same foreground host screen as
     # the rest of the source. Its own nuclear obscuration is already encoded
     # by the torus template, so do not apply the additional AGN E(B-V).
@@ -1182,6 +1218,11 @@ def evaluate_photometric_state(
     spectral_balmer_photometry = jnp.zeros_like(pred_fluxes)
     spectral_extrapolated_broad_photometry = jnp.zeros_like(pred_fluxes)
     spectral_broad_photometry = jnp.zeros_like(pred_fluxes)
+    need_broad_groups = include_components or force_component_fluxes
+    if need_broad_groups:
+        spectral_broad_group_photometry = jnp.zeros(
+            (pred_fluxes.shape[0], len(BROAD_LINE_GROUPS)), dtype=pred_fluxes.dtype
+        )
     spectral_custom_broad_photometry = jnp.zeros_like(pred_fluxes)
     spectral_extrapolated_narrow_photometry = jnp.zeros_like(pred_fluxes)
     spectral_extrapolated_broad_lumin = jnp.zeros_like(line_wave)
@@ -1579,14 +1620,22 @@ def evaluate_photometric_state(
             ):
                 active_bal_component_config = component_config
             coverage_kwargs = {} if line_coverage is None else {"coverage": line_coverage}
-            spectral_broad_photometry = _project_spectral_line_state_filters(
+            spectral_broad_projection = _project_spectral_line_state_filters(
                 context,
                 spectral_state,
                 redshift,
                 broad_only=True,
                 component_cfg=active_bal_component_config,
                 component_weight=component_weight,
+                return_per_line=need_broad_groups,
             )
+            if need_broad_groups:
+                spectral_broad_photometry, direct_per_line = spectral_broad_projection
+                spectral_broad_group_photometry = _spectral_broad_group_fluxes(
+                    direct_per_line, component_config
+                )
+            else:
+                spectral_broad_photometry = spectral_broad_projection
             spectral_narrow_photometry_total = _project_spectral_line_state_filters(
                 context, spectral_state, redshift, broad_only=False, component_weight=component_weight
             )
@@ -1656,7 +1705,7 @@ def evaluate_photometric_state(
                 # CIGALE amplitude convention (lambda L_lambda / 5100 A),
                 # which would multiply these fluxes by ~5100*sqrt(2).
                 # Use the flux-conserving integrated-luminosity projector.
-                spectral_extrapolated_broad_photometry = _project_integrated_local_line_filters(
+                spectral_extrapolated_broad_projection = _project_integrated_local_line_filters(
                     context,
                     line_wave,
                     spectral_extrapolated_broad_lumin,
@@ -1667,7 +1716,16 @@ def evaluate_photometric_state(
                     igm,
                     spectral_state=spectral_state,
                     spectral_component_cfg=active_bal_component_config,
+                    return_per_line=need_broad_groups,
                 )
+                if need_broad_groups:
+                    spectral_extrapolated_broad_photometry, extrap_per_line = spectral_extrapolated_broad_projection
+                    spectral_broad_group_photometry = (
+                        spectral_broad_group_photometry
+                        + _group_broad_line_fluxes(extrap_per_line, getattr(context.templates, "line_names", None))
+                    )
+                else:
+                    spectral_extrapolated_broad_photometry = spectral_extrapolated_broad_projection
                 spectral_extrapolated_narrow_total = _project_integrated_local_line_filters(
                     context,
                     line_wave,
@@ -1679,6 +1737,10 @@ def evaluate_photometric_state(
                     igm,
                 )
                 spectral_extrapolated_narrow_photometry = spectral_extrapolated_narrow_total * narrow_capture_fraction
+            if need_broad_groups:
+                spectral_broad_group_photometry = spectral_broad_group_photometry.at[:, -1].add(
+                    spectral_custom_broad_photometry
+                )
             shared_spectral_photometry = (
                 spectral_line_photometry
                 + spectral_custom_continuum_photometry
@@ -2101,6 +2163,8 @@ def evaluate_photometric_state(
     numpyro.deterministic("spectral_extrapolated_feii_photometry", spectral_extrapolated_feii_photometry)
     numpyro.deterministic("spectral_balmer_photometry", spectral_balmer_photometry)
     numpyro.deterministic("spectral_extrapolated_broad_photometry", spectral_extrapolated_broad_photometry)
+    if need_broad_groups:
+        numpyro.deterministic("spectral_broad_group_photometry", spectral_broad_group_photometry)
     numpyro.deterministic("spectral_extrapolated_narrow_photometry", spectral_extrapolated_narrow_photometry)
     numpyro.deterministic("spectral_custom_continuum_photometry", spectral_custom_continuum_photometry)
     numpyro.deterministic("spectral_photometry_adjustment", spectral_photometry_adjustment)

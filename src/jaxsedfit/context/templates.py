@@ -36,6 +36,7 @@ class LoadedTemplates:
     # single Fe II template (the default composite or inline ``lumin``).
     feii_basis: np.ndarray | None = None
     feii_mean_weights: np.ndarray | None = None
+    line_names: tuple[str, ...] | None = None
 _TEMPLATE_CACHE: dict[tuple[Any, ...], LoadedTemplates] = {}
 # Rest-frame band of the classical optical Fe II blend (R_FeII band).
 FEII_OPTICAL_BAND_A = (4434.0, 4684.0)
@@ -147,6 +148,7 @@ def _load_templates(cfg: FitConfig) -> LoadedTemplates:
         warn_single_feii_template(f"the composite Fe II template (agn.feii_template.name={feii.name!r})")
         feii_wave, feii_lumin = _load_vendored_feii_template()
     if em.wave is not None:
+        line_names = None
         line_wave = _inline_wavelengths_to_angstrom(em.wave, em.wavelength_unit, "agn.emission_line_template")
         line_blagn = np.asarray(em.lumin_blagn, dtype=float)
         line_sy2 = np.asarray(em.lumin_sy2, dtype=float)
@@ -164,6 +166,7 @@ def _load_templates(cfg: FitConfig) -> LoadedTemplates:
                 ("LINER", "f8"),
             ],
         )
+        line_names = tuple(str(name) for name in line_data["name"])
         line_wave = np.asarray(line_data["wave"], dtype=float)
         line_blagn = np.asarray(line_data["broad"], dtype=float)
         line_sy2 = np.asarray(line_data["S2"], dtype=float)
@@ -184,6 +187,7 @@ def _load_templates(cfg: FitConfig) -> LoadedTemplates:
         dl07_powerlaw=dl07_powerlaw,
         feii_basis=feii_basis,
         feii_mean_weights=feii_mean_weights,
+        line_names=line_names,
     )
     _TEMPLATE_CACHE[cache_key] = loaded
     return loaded

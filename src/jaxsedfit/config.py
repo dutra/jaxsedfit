@@ -352,6 +352,13 @@ class GalaxyConfig:
     # Calzetti et al. (2000) stellar-to-gas ratio.
     differential_attenuation: bool = False
     old_to_young_ebv_ratio: float = 0.44
+    # Exponential prior weight for the stellar-only escaping rest-frame 2800 A
+    # UV-derived specific rate per surviving stellar mass, in Gyr^-1. None
+    # preserves the generic model and configurations saved before this field.
+    stellar_escaping_uv_specific_rate_scale_gyr_inv: float | None = None
+    # Soft log weight on the ratio of attenuated stellar-only to nuclear disk
+    # continuum at rest 2800 A, before IGM and apertures. None preserves old configs.
+    stellar_to_nuclear_disk_uv_ratio_scale: float | None = None
     sfh_n_steps: int = 64
     sfh_t_min_gyr: float = 0.01
     cosmology_h0: float = 70.0
@@ -414,6 +421,22 @@ class GalaxyConfig:
             raise ValueError("galaxy.attenuation_curve must be one of: 'grahsp', 'noll2009'.")
         if not 0.0 < float(self.old_to_young_ebv_ratio) <= 1.0:
             raise ValueError("galaxy.old_to_young_ebv_ratio must be in (0, 1].")
+        if self.stellar_escaping_uv_specific_rate_scale_gyr_inv is not None:
+            scale = float(self.stellar_escaping_uv_specific_rate_scale_gyr_inv)
+            if not np.isfinite(scale) or scale <= 0.0:
+                raise ValueError(
+                    "galaxy.stellar_escaping_uv_specific_rate_scale_gyr_inv must be positive and finite."
+                )
+            self.stellar_escaping_uv_specific_rate_scale_gyr_inv = scale
+            if not float(self.rest_wave_min) <= 2800.0 <= float(self.rest_wave_max):
+                raise ValueError("The escaping stellar UV prior requires 2800 Angstrom on the rest-wave grid.")
+        if self.stellar_to_nuclear_disk_uv_ratio_scale is not None:
+            scale = float(self.stellar_to_nuclear_disk_uv_ratio_scale)
+            if not np.isfinite(scale) or scale <= 0.0:
+                raise ValueError("galaxy.stellar_to_nuclear_disk_uv_ratio_scale must be positive and finite.")
+            self.stellar_to_nuclear_disk_uv_ratio_scale = scale
+            if not float(self.rest_wave_min) <= 2800.0 <= float(self.rest_wave_max):
+                raise ValueError("The stellar-to-disk UV ratio prior requires 2800 Angstrom on the rest-wave grid.")
         self.dust_model = str(self.dust_model).strip().lower()
         if self.dust_model not in {"dale2014", "dl07"}:
             raise ValueError("galaxy.dust_model must be one of: 'dale2014', 'dl07'.")
