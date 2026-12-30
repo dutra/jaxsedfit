@@ -123,8 +123,7 @@ class ModelContext:
     effective_spatial_scale_arcsec: np.ndarray
     photometry_total_capture: np.ndarray
     # True for bands whose spatial scale is the Gaussian-PSF effective radius
-    # (finite positive PSF FWHM, no aperture diameter, not total flux); these follow
-    # ``galaxy.psf_host_response``.
+    # (finite positive PSF FWHM, no aperture diameter, not total flux).
     photometry_psf_scale: np.ndarray
     spec_wave_obs: np.ndarray
     spec_fluxes: np.ndarray
@@ -214,7 +213,6 @@ def build_model_context(cfg: FitConfig, spec_pad_to: Sequence[int] | None = None
         0.5 * aperture_diameter_arcsec,
         psf_effective_radius_arcsec,
     )
-    photometry_psf_scale = ~has_phot_aperture & np.isfinite(psf_fwhm_arcsec) & (psf_fwhm_arcsec > 0.0)
     photometry_methods = np.asarray(
         photometry.photometry_method
         if photometry.photometry_method is not None
@@ -225,6 +223,10 @@ def build_model_context(cfg: FitConfig, spec_pad_to: Sequence[int] | None = None
     # "unknown" bands without a spatial scale are also taken as total flux; only
     # bands labeled psf/aperture/fiber without a scale get a free capture fraction.
     has_phot_scale = np.isfinite(effective_spatial_scale_arcsec) & (effective_spatial_scale_arcsec > 0.0)
+    photometry_psf_scale = (
+        ~has_phot_aperture & has_phot_scale
+        & ~np.isin(photometry_methods, ("aperture", "fiber"))
+    )
     photometry_total_capture = np.isin(
         photometry_methods,
         ("profile", "auto", "model", "cmodel", "petrosian"),

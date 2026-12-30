@@ -78,8 +78,8 @@ free captured fraction.
 
 The model builds the intrinsic source first, then gives each measurement its own
 captured fraction :math:`\eta` of the **extended** components: stellar light, host
-dust, nebular emission and narrow-line emission. The **compact** components, the AGN
-continuum and broad-line emission, are always fully captured. The model flux in
+dust and nebular emission. Photometry captures all the **compact** AGN continuum,
+broad lines and narrow lines. Narrow lines contribute to the constant AGN flux. The model flux in
 band :math:`b` is
 
 .. math::
@@ -88,7 +88,7 @@ band :math:`b` is
 
 The captured fraction depends on an effective radius :math:`r_b` of the
 measurement and on one fitted host size :math:`r_{\rm host}`, the radius at which
-half the extended light is captured:
+a circular aperture captures half the extended light:
 
 .. math::
 
@@ -101,11 +101,10 @@ measurement's radius comes from its metadata and ``photometry_method``:
 
 * with ``aperture_diameter_arcsec``, :math:`r_b` is half the diameter;
 * otherwise, with ``psf_fwhm_arcsec``, :math:`r_b` is the Gaussian PSF's effective
-  radius, :math:`\sqrt{2}\,{\rm FWHM}/2.355 \approx 0.6\,{\rm FWHM}`. By default
-  (``cfg.galaxy.psf_host_response = "gaussian_fit"``) these bands do not use the
-  aperture law above but the host fraction that a centered Gaussian PSF fit
-  recovers, :math:`\eta_b = 1 - a\,e^{a} E_1(a)` with
-  :math:`a = r_{\rm host}^2 / (2 r_b^2)`; ``"circular"`` applies the aperture law;
+  radius, :math:`\sqrt{2}\,{\rm FWHM}/2.355 \approx 0.6\,{\rm FWHM}`. Explicit
+  ``fiber`` and ``aperture`` measurements still use the circular aperture law.
+  For PSF measurements a centered Gaussian PSF fit recovers the host fraction :math:`\eta_b = 1 - a\,e^{a} E_1(a)` with
+  :math:`a = r_{\rm host}^2 / (2 r_b^2)`;
 * bands whose ``photometry_method`` is a total-light measurement (``profile``,
   ``auto``, ``model``, ``cmodel`` or ``petrosian``) capture all the extended light,
   :math:`\eta_b = 1`, whatever their sizes;

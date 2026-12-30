@@ -1,11 +1,7 @@
-"""Host response of PSF photometry: ``galaxy.psf_host_response``.
+"""Seeing-convolved Plummer host response for Gaussian PSF photometry.
 
-"circular" captures the host light inside a circular aperture of
-radius sqrt(2) sigma. "gaussian_fit" (default) uses the fraction of the host flux that a
-centered Gaussian PSF fit recovers under uniform pixel noise,
-``1 - a exp(a) E1(a)`` with ``a = R**2 / (4 sigma**2)``. The switch acts on PSF
-bands only: aperture bands, total-flux bands and the spectroscopic apertures
-are unchanged.
+Explicit physical aperture and total-flux metadata retain their own capture
+laws, as do spectroscopic apertures.
 """
 
 import jax
@@ -127,15 +123,6 @@ def test_gaussian_capture_fraction_uses_psf_sigma_and_keeps_invalid_radius_conve
     assert float(_gaussian_psf_fit_capture_fraction(0.0, host)) == 1.0
 
 
-def test_config_default_and_validation():
-    assert GalaxyConfig().psf_host_response == "gaussian_fit"
-    cfg = GalaxyConfig(psf_host_response=" Gaussian_Fit ")
-    cfg.validate()
-    assert cfg.psf_host_response == "gaussian_fit"
-    with pytest.raises(ValueError, match="psf_host_response"):
-        GalaxyConfig(psf_host_response="moffat").validate()
-
-
 # Model level.
 
 METHODS = ["psf", "psf", "aperture", "psf", "model"]
@@ -159,14 +146,12 @@ def fake_ssp(monkeypatch):
     monkeypatch.setattr("jaxsedfit.context.ssp._HOST_BASIS_CACHE", {})
 
 
-def _cfg(response=None):
+def _cfg():
     wave = np.geomspace(3800.0, 9000.0, 300)
     galaxy = GalaxyConfig(
         fit_host=True, dsps_ssp_fn="fake.h5", rest_wave_min=100.0, rest_wave_max=3.0e6, n_wave=512,
         sfh_n_steps=16, use_energy_balance=True, dust_alpha=2.0,
     )
-    if response is not None:
-        galaxy.psf_host_response = response
     names = [f"f{i}" for i in range(len(METHODS))]
     return FitConfig(
         observation=Observation(object_id="psf-response", redshift=0.3),
@@ -231,19 +216,27 @@ SITES = (
 
 
 @pytest.mark.parametrize("host_scale", [0.3, 0.6, 2.0])
-def test_switch_changes_only_psf_band_host_capture(fake_ssp, host_scale):
+def test_psf_and_equal_radius_physical_aperture_have_correct_capture(fake_ssp, host_scale):
     fixed = {"log_host_capture_scale_arcsec": np.log(host_scale), "log_ebv_gal": np.log(0.1)}
     context, base = _trace(_cfg(), fixed)
     draw = {**_latent(base), **fixed}
-    _, default_again = _trace(_cfg(), draw)
-    _, circular = _trace(_cfg("circular"), draw)
-    _, gauss = _trace(_cfg("gaussian_fit"), draw)
+    _, gauss = _trace(_cfg(), draw)
+    aperture_cfg = _cfg()
+    # Compare to real circular apertures of the same characteristic radius.
+    sigma = np.asarray(PSF_FWHM) * FWHM_TO_SIGMA
+    aperture_cfg.photometry.aperture_diameter_arcsec = [
+        2 * np.sqrt(2.0) * sigma[i] if PSF_BANDS[i] else APERTURE[i]
+        for i in range(len(METHODS))
+    ]
+    aperture_cfg.photometry.photometry_method = [
+        "aperture" if PSF_BANDS[i] else METHODS[i] for i in range(len(METHODS))
+    ]
+    aperture_context, circular = _trace(aperture_cfg, draw)
 
     assert context.photometry_psf_scale.tolist() == PSF_BANDS.tolist()
-    # Default and explicit "gaussian_fit" are the same model, bit for bit.
+    assert not np.any(aperture_context.photometry_psf_scale)
     for site in SITES:
-        np.testing.assert_array_equal(_value(gauss, site), _value(default_again, site), err_msg=site)
-        np.testing.assert_array_equal(_value(default_again, site), _value(base, site), err_msg=site)
+        np.testing.assert_array_equal(_value(gauss, site), _value(base, site), err_msg=site)
     for site in ("photometry_loglike", "spectroscopy_loglike_factor"):
         assert float(gauss[site]["fn"].log_factor) == float(base[site]["fn"].log_factor), site
     assert float(gauss["spectroscopy_loglike_factor"]["fn"].log_factor) == float(circular["spectroscopy_loglike_factor"]["fn"].log_factor)
@@ -275,7 +268,7 @@ def test_gaussian_fit_model_gradient_is_finite(fake_ssp):
     from numpyro.infer.util import log_density
 
     fixed = {"log_host_capture_scale_arcsec": np.log(0.5), "log_ebv_gal": np.log(0.1)}
-    cfg = _cfg("gaussian_fit")
+    cfg = _cfg()
     context, tr = _trace(cfg, fixed)
     params = {**_latent(tr), **fixed}
     keys = sorted(params)
@@ -288,3 +281,35 @@ def test_gaussian_fit_model_gradient_is_finite(fake_ssp):
     for value in (np.log(0.05), np.log(0.5), np.log(5.0), np.log(50.0)):
         grad = float(jax.grad(logp)(jnp.asarray(value)))
         assert np.isfinite(grad)
+
+
+def test_explicit_aperture_with_only_seeing_is_treated_as_aperture(fake_ssp):
+    cfg = _cfg()
+    cfg.photometry.photometry_method = ["fiber", "aperture", *METHODS[2:]]
+    context = build_model_context(cfg)
+    assert not np.any(context.photometry_psf_scale)
+
+
+def test_batched_psf_metadata_is_not_taken_from_first_object(fake_ssp):
+    from jaxsedfit.fitting.batched import BatchedContext
+    from numpyro.infer.util import log_density
+
+    psf_config = _cfg()
+    aperture_config = _cfg()
+    psf_config.spectroscopy = None
+    aperture_config.spectroscopy = None
+    aperture_config.photometry.photometry_method = ["aperture", "aperture", *METHODS[2:]]
+    contexts = [build_model_context(cfg) for cfg in (psf_config, aperture_config)]
+    assert np.any(contexts[0].photometry_psf_scale)
+    assert not np.any(contexts[1].photometry_psf_scale)
+    batched = BatchedContext(contexts)
+    arrays, z = batched.stack(contexts)
+    batched_model = batched.model()
+    batch_lp = jax.jit(lambda p, a, zi: log_density(batched_model, (a, zi), {}, p)[0])
+    for i, ctx in enumerate(contexts):
+        model = lambda: grahsp_photometric_model(ctx, include_components=False)
+        tr = trace(seed(model, 0)).get_trace()
+        params = _latent(tr)
+        expected = log_density(model, (), {}, params)[0]
+        got = batch_lp(params, [a[i] for a in arrays], z[i])
+        np.testing.assert_allclose(got, expected, rtol=1e-8, atol=1e-8)

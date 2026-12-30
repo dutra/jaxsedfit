@@ -1,10 +1,4 @@
-"""Spatial extent of the AGN narrow lines: ``agn.narrow_line_spatial``.
-
-"extended" (default) captures narrow-line flux like the host, with the host
-capture fraction of each band and spectrum. "point_like" captures it like the
-nucleus: fraction 1 in the photometry and the point-source capture in the
-spectra. Narrow lines stay in the constant (non-variable) AGN flux either way.
-"""
+"""Compact narrow-line aperture capture and constant-flux accounting."""
 
 import jax
 import numpy as np
@@ -56,7 +50,7 @@ def fake_ssp(monkeypatch):
     monkeypatch.setattr("jaxsedfit.context.ssp._HOST_BASIS_CACHE", {})
 
 
-def _cfg(spatial=None, fit_lines=False, flux_calibration=None):
+def _cfg(fit_lines=False, flux_calibration=None):
     # Without spectral lines the native SED narrow lines are used; they enter the photometry only
     # without a spectrum, so that case has no spectrum.
     wave = np.geomspace(3800.0, 9000.0, 600)
@@ -70,8 +64,6 @@ def _cfg(spatial=None, fit_lines=False, flux_calibration=None):
             lumin_liner=[0.1, 0.3, 0.05], wavelength_unit="nm",
         ),
     )
-    if spatial is not None:
-        agn.narrow_line_spatial = spatial
     names = [f"f{i}" for i in range(len(METHODS))]
     spec_kwargs = {} if flux_calibration is None else {"flux_calibration": flux_calibration}
     return FitConfig(
@@ -92,7 +84,7 @@ def _cfg(spatial=None, fit_lines=False, flux_calibration=None):
         ),
         galaxy=GalaxyConfig(
             fit_host=True, dsps_ssp_fn="fake.h5", rest_wave_min=100.0, rest_wave_max=3.0e6, n_wave=512,
-            sfh_n_steps=16, use_energy_balance=True, dust_alpha=2.0, psf_host_response="gaussian_fit",
+            sfh_n_steps=16, use_energy_balance=True, dust_alpha=2.0,
         ),
         agn=agn,
         likelihood=LikelihoodConfig(variability_uncertainty=False, use_host_capture_model=True),
@@ -120,88 +112,52 @@ def _value(tr, site):
     return np.asarray(tr[site]["value"])
 
 
-def _log_factor(tr, site):
-    return float(tr[site]["fn"].log_factor)
-
-
-def test_config_default_and_validation():
-    assert AGNConfig().narrow_line_spatial == "extended"
-    cfg = AGNConfig(narrow_line_spatial=" Point_Like ")
-    cfg.validate()
-    assert cfg.narrow_line_spatial == "point_like"
-    with pytest.raises(ValueError, match="narrow_line_spatial"):
-        AGNConfig(narrow_line_spatial="resolved").validate()
-
-
-SITES = (
-    "pred_fluxes",
-    "host_fluxes",
-    "variable_agn_fluxes",
-    "constant_agn_fluxes",
-    "agn_fluxes",
-    "captured_agn_narrow_line_fluxes",
-    "extended_capture_source_fluxes",
-    "host_capture_fraction_fluxes",
-)
-SPEC_SITES = ("spectrum_host_capture_fraction", "spec_host_model_fluxes", "spectral_line_model_narrow_aperture", "spectral_line_photometry")
-
-
 @pytest.mark.parametrize("fit_lines", [False, True])
 @pytest.mark.parametrize("host_scale", [0.4, 2.0])
-def test_point_like_adds_exactly_the_uncaptured_narrow_line_flux(fake_ssp, fit_lines, host_scale):
+def test_narrow_lines_follow_nucleus_and_remain_constant(fake_ssp, fit_lines, host_scale):
     fixed = {"log_host_capture_scale_arcsec": np.log(host_scale), "log_ebv_gal": np.log(0.1)}
-    base = _trace(_cfg(fit_lines=fit_lines), fixed)
+    model = _cfg(fit_lines=fit_lines)
+    base = _trace(model, fixed)
     draw = {**_latent(base), **fixed}
-    default_again = _trace(_cfg(fit_lines=fit_lines), draw)
-    extended = _trace(_cfg("extended", fit_lines=fit_lines), draw)
-    point = _trace(_cfg("point_like", fit_lines=fit_lines), draw)
-
-    # Switch off (default or explicit "extended"): the base model, bit for bit.
-    sites = SITES + (SPEC_SITES if fit_lines else ())
-    for site in sites:
-        np.testing.assert_array_equal(_value(extended, site), _value(default_again, site), err_msg=site)
-        np.testing.assert_array_equal(_value(default_again, site), _value(base, site), err_msg=site)
-    for site in ("photometry_loglike", "spectroscopy_loglike_factor")[: 2 if fit_lines else 1]:
-        assert _log_factor(extended, site) == _log_factor(base, site), site
-
-    cap = _value(extended, "host_capture_fraction_fluxes")
-    assert np.all(cap[PSF_BANDS] < 1.0)
-    # Point-like: the constant (narrow-line) AGN flux is the full narrow-line flux; extended captures cap of it.
-    narrow_full = _value(point, "constant_agn_fluxes")
-    assert np.all(narrow_full[:2] > 0.0)
-    np.testing.assert_allclose(_value(extended, "constant_agn_fluxes"), cap * narrow_full, rtol=1e-12, atol=0.0)
-    # Predicted PSF flux rises by exactly the narrow-line flux the extended model did not capture.
-    dpred = _value(point, "pred_fluxes") - _value(extended, "pred_fluxes")
-    np.testing.assert_allclose(dpred, (1.0 - cap) * narrow_full, rtol=1e-9, atol=1e-14 * np.abs(_value(point, "pred_fluxes")).max())
-    assert np.all(dpred[:2] > 0.0)
-    # Total-flux band: capture 1, nothing changes.
-    assert cap[4] == 1.0 and dpred[4] == pytest.approx(0.0, abs=1e-14)
-    # The variable AGN flux and the host are unchanged: narrow lines stay out of f_AGN_psf's numerator.
-    np.testing.assert_allclose(_value(point, "variable_agn_fluxes"), _value(extended, "variable_agn_fluxes"), rtol=1e-12, atol=1e-16)
-    np.testing.assert_array_equal(_value(point, "host_fluxes"), _value(extended, "host_fluxes"))
-    assert _log_factor(point, "photometry_loglike") != _log_factor(extended, "photometry_loglike")
-
-    if fit_lines:
-        # Spectrum (point-source calibrated): narrow lines enter at capture 1 instead of the host capture.
-        spec_cap = _value(extended, "spectrum_host_capture_fraction")[0]
-        assert 0.0 < spec_cap < 1.0
-        np.testing.assert_array_equal(_value(point, "spec_host_model_fluxes"), _value(extended, "spec_host_model_fluxes"))
-        narrow_pt = _value(point, "spectral_line_model_narrow_aperture")
-        assert np.max(narrow_pt) > 0.0
-        np.testing.assert_allclose(_value(extended, "spectral_line_model_narrow_aperture"), spec_cap * narrow_pt, rtol=1e-12)
-        assert _log_factor(point, "spectroscopy_loglike_factor") != _log_factor(extended, "spectroscopy_loglike_factor")
+    point = _trace(model, draw)
+    cap = _value(point, "host_capture_fraction_fluxes")
+    assert np.all(cap[PSF_BANDS] < 1.0) and cap[4] == 1.0
+    narrow = _value(point, "constant_agn_fluxes")
+    assert np.all(narrow[:2] > 0.0)
+    np.testing.assert_allclose(
+        _value(point, "host_fluxes"), cap * _value(point, "host_total_fluxes"), rtol=1e-12,
+    )
+    np.testing.assert_allclose(
+        _value(point, "variable_agn_fluxes") + narrow, _value(point, "agn_fluxes"), rtol=1e-12,
+    )
+    np.testing.assert_allclose(
+        _value(point, "captured_agn_narrow_line_fluxes"),
+        _value(point, "agn_narrow_line_fluxes_total"), rtol=1e-12,
+    )
+    if not fit_lines:
+        np.testing.assert_allclose(narrow, _value(point, "agn_narrow_line_fluxes_total"), rtol=1e-12)
+    else:
+        narrow_spectrum = _value(point, "spectral_line_model_narrow")
+        assert np.max(narrow_spectrum) > 0.0
+        np.testing.assert_allclose(_value(point, "spectral_line_model_narrow_aperture"), narrow_spectrum, rtol=1e-12)
+    # In the no-capture model, native narrow flux remains in the constant AGN
+    # component. Its flux cannot depend on the fitted host radius or capture.
+    model.likelihood.use_host_capture_model = False
+    no_capture = _trace(model, draw)
+    np.testing.assert_allclose(_value(no_capture, "constant_agn_fluxes"), narrow, rtol=1e-12, atol=1e-30)
 
 
-def test_point_like_uses_point_source_capture_for_aperture_calibrated_spectra(fake_ssp):
+@pytest.mark.parametrize("fit_host", [True, False])
+def test_point_like_uses_point_source_capture_for_aperture_calibrated_spectra(fake_ssp, fit_host):
     fixed = {"log_host_capture_scale_arcsec": np.log(1.0), "log_ebv_gal": np.log(0.1)}
-    base = _trace(_cfg(fit_lines=True, flux_calibration="aperture"), fixed)
+    cfg = _cfg(fit_lines=True, flux_calibration="aperture")
+    cfg.galaxy.fit_host = fit_host
+    base = _trace(cfg, fixed)
     draw = {**_latent(base), **fixed}
-    context = build_model_context(_cfg("point_like", fit_lines=True, flux_calibration="aperture"))
+    context = build_model_context(cfg)
     point_source = float(np.asarray(context.spec_agn_capture_fraction)[0])
     assert 0.0 < point_source < 1.0
-    extended = _trace(_cfg("extended", fit_lines=True, flux_calibration="aperture"), draw)
-    point = _trace(_cfg("point_like", fit_lines=True, flux_calibration="aperture"), draw)
-    spec_cap = _value(extended, "spectrum_host_capture_fraction")[0]
-    ext = _value(extended, "spectral_line_model_narrow_aperture")
-    pt = _value(point, "spectral_line_model_narrow_aperture")
-    np.testing.assert_allclose(pt * spec_cap, ext * point_source, rtol=1e-12, atol=1e-30)
+    point = _trace(cfg, draw)
+    intrinsic = _value(point, "spectral_line_model_narrow")
+    assert np.max(intrinsic) > 0.0
+    np.testing.assert_allclose(_value(point, "spectral_line_model_narrow_aperture"), point_source * intrinsic, rtol=1e-12, atol=1e-30)

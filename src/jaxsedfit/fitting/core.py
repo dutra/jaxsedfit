@@ -2929,7 +2929,6 @@ class JAXSEDFit:
             galaxy = config.setdefault("galaxy", {})
             galaxy.setdefault("extend_dust", False)
             galaxy.setdefault("extended_dust_max", 10.0)
-            galaxy.setdefault("psf_host_response", "circular")
             old_disk = "disk_ebv_half_t_scale" not in agn
             agn.setdefault("host_screen_on_agn", True)
             agn.setdefault("disk_ebv_half_t_scale", None)

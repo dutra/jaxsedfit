@@ -419,13 +419,11 @@ def test_archive_without_disk_settings_keeps_physical_width_and_host_screen(monk
         del config["agn"]["disk_ebv_half_t_scale"]
         del config["agn"]["host_screen_on_agn"]
         del config["galaxy"]["extended_dust_max"]
-        del config["galaxy"]["psf_host_response"]
         del handle["config"]
         fitter._write_hdf5_node(handle, "config", config)
     restored = JAXSEDFit.load(path).config
     assert restored.agn.host_screen_on_agn
     assert restored.agn.disk_ebv_half_t_scale is None
     assert restored.galaxy.extended_dust_max == 10
-    assert restored.galaxy.psf_host_response == "circular"
     assert restored.prior_config.agn.pl_bend_width is not None
     assert restored.prior_config.agn.log_pl_bend_width is None

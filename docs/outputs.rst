@@ -449,7 +449,7 @@ The aperture/captured outputs explicitly identify spatial losses.
      - Total native AGN narrow-line photometry used by the capture model.
    * - ``captured_agn_narrow_line_fluxes``
      - mJy
-     - Native AGN narrow lines after capture.
+     - Compact AGN narrow lines, equal to ``agn_narrow_line_fluxes_total``.
    * - ``extended_capture_source_fluxes``
      - mJy
      - Combined extended-source photometry before capture.
@@ -605,7 +605,7 @@ per-spectrum calibration and aperture capture.
      - The broad high-order Balmer series (H-epsilon and up) on its own, included in ``spectral_balmer_model``.
    * - ``spectral_line_model_aperture``, ``spectral_line_model_narrow_aperture``
      - mJy per pixel
-     - Line contribution after narrow-line aperture capture (``agn.narrow_line_spatial``).
+     - Line contribution after applying the point-source throughput to narrow lines.
    * - ``spec_wave_obs``
      - Å
      - Concatenated observed spectral wavelength grid.
