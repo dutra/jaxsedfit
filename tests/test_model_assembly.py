@@ -481,22 +481,6 @@ def test_default_extinction_priors_extend_to_zero(monkeypatch):
         assert np.isneginf(prior.log_prob(np.log(11.0)))
 
 
-def test_unextended_extinction_priors_match_grahsp_log_uniform_support(monkeypatch):
-    _patch_ssp(monkeypatch)
-    cfg = _cfg()
-    cfg.galaxy.extend_dust = False
-    cfg.agn.disk_ebv_half_t_scale = None
-    context = build_model_context(cfg)
-
-    tr = _deterministic_trace(context, _fixed_component_data())
-
-    for key in ("log_ebv_gal", "log_ebv_agn"):
-        prior = tr[key]["fn"]
-        assert prior.__class__.__name__ == "Uniform"
-        np.testing.assert_allclose(np.asarray(prior.low), np.log(0.01))
-        np.testing.assert_allclose(np.asarray(prior.high), np.log(10.0))
-
-
 def test_default_torus_and_agn_feature_priors(monkeypatch):
     _patch_ssp(monkeypatch)
     context = build_model_context(_cfg())

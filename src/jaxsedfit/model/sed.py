@@ -728,14 +728,8 @@ def evaluate_photometric_state(
     if disk_scale is not None and host_screen_on_agn:
         raise ValueError("A total disk E(B-V) prior requires host_screen_on_agn=False")
 
-    dust_prior = (
-        ExtendedLogEBV() if getattr(cfg.galaxy, "extend_dust", False)
-        else dist.Uniform(np.log(GRAHSP_EBV_MIN), np.log(GRAHSP_EBV_MAX))
-    )
-    host_dust_prior = (
-        ExtendedLogEBV(getattr(cfg.galaxy, "extended_dust_max", GRAHSP_EBV_MAX))
-        if getattr(cfg.galaxy, "extend_dust", False) else dust_prior
-    )
+    dust_prior = ExtendedLogEBV()
+    host_dust_prior = ExtendedLogEBV(cfg.galaxy.extended_dust_max)
     ebv_gal = (
         _sample_positive_distribution(
             prior_config,

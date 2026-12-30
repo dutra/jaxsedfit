@@ -369,8 +369,7 @@ class GalaxyConfig:
     dust_model: str = "dale2014"
     dust_alpha: float = 2.0
     dust_umin: float = 1.0
-    extend_dust: bool = True  # Continue both default E(B-V) densities flat below the break.
-    extended_dust_max: float = 1.0  # Host E(B-V) only, with extend_dust enabled.
+    extended_dust_max: float = 1.0  # Host E(B-V) only.
 
     def validate(self) -> None:
         """Validate the internal Angstrom wavelength grid and SFH grid."""
@@ -488,7 +487,6 @@ class AGNConfig:
     tied_lines: bool = True
     use_smart_line_priors: bool = True
     fit_spectrum_tilt: bool = True
-    spectrum_calibration_on_all_light: bool = True
     # Width in ln of the prior on the spectral Balmer-continuum velocity above its center. None
     # (default): log-normal of width 0.4 with a hard upper limit. A value replaces the width on
     # the upper side and removes the limit; the center and the lower side stay the same.

@@ -2915,31 +2915,7 @@ class JAXSEDFit:
 
         config = payload["config"]
         if not isinstance(config, FitConfig):
-            config.get("inference", {}).pop("map_screen_starts", None)
-            # Preserve the likelihood model in bundles saved before these defaults.
-            likelihood = config.setdefault("likelihood", {})
-            likelihood.setdefault("photometry_band_floor", {})
-            likelihood.setdefault("photometry_band_agn_width", {})
-            likelihood.setdefault("photometry_band_floor_replaces_variability", False)
-            # Preserve the agn model in bundles saved before these defaults.
-            agn = config.setdefault("agn", {})
-            agn.setdefault("spectrum_calibration_on_all_light", False)
-            agn.setdefault("fit_spectrum_tilt", False)
-            # Preserve the galaxy model in bundles saved before these defaults.
-            galaxy = config.setdefault("galaxy", {})
-            galaxy.setdefault("extend_dust", False)
-            galaxy.setdefault("extended_dust_max", 10.0)
-            old_disk = "disk_ebv_half_t_scale" not in agn
-            agn.setdefault("host_screen_on_agn", True)
-            agn.setdefault("disk_ebv_half_t_scale", None)
             config = fit_config_from_mapping(config)
-            if old_disk:
-                # Older chains sampled physical width. Never draw a new log width on replay.
-                priors = config.prior_config.agn
-                if priors.pl_slope is None:
-                    priors.pl_slope = dist.TruncatedNormal(-1.85, 0.6, low=-2.7, high=-1.0)
-                if priors.pl_bend_width is None and priors.log_pl_bend_width is None:
-                    priors.pl_bend_width = dist.TruncatedNormal(5.05, 4.95, low=0.1, high=10.0)
         fitter = cls(config)
         samples = payload.get("samples")
         fitter.samples = None if samples is None else {k: np.asarray(v) for k, v in samples.items()}
