@@ -17,7 +17,7 @@ import numpy as np
 import numpyro.distributions as dist
 
 from .spectral.contract import SpectrumConfig
-from .spectral.reparameterization import SplitNormal, TruncatedLogNormal
+from .spectral.reparameterization import SplitNormal, TruncatedLogNormal, TruncatedSplitNormal
 
 
 @dataclass
@@ -748,7 +748,9 @@ class LikelihoodConfig:
     # reference uses err**2 + (reference_spectrum_floor * |model|)**2; the
     # photometric reference uses the photometric likelihood's variance with
     # the systematic and AGN-mismatch widths fixed to the values below
-    # instead of their fitted values. Being independent of any fitted noise
+    # instead of their fitted values. SDSS ugriz uses a 5% total floor
+    # with zero AGN width and no extra variability variance.
+    # Being independent of any fitted noise
     # parameter, these statistics keep one meaning across model versions and
     # are suited to quality cuts.
     reference_spectrum_floor: float = 0.08
@@ -876,13 +878,16 @@ def _numpyro_distribution_to_mapping(value: Any) -> dict[str, Any] | None:
         Candidate NumPyro distribution instance. Unsupported non-distribution
         objects return ``None``.
     """
-    if isinstance(value, SplitNormal):
-        return {
-            "dist": "SplitNormal",
+    if isinstance(value, (SplitNormal, TruncatedSplitNormal)):
+        result = {
+            "dist": type(value).__name__,
             "loc": _scalar_or_list(value.loc),
             "scale_low": _scalar_or_list(value.scale_low),
             "scale_high": _scalar_or_list(value.scale_high),
         }
+        if isinstance(value, TruncatedSplitNormal):
+            result.update(low=_scalar_or_list(value.low), high=_scalar_or_list(value.high))
+        return result
     if isinstance(value, TruncatedLogNormal):
         return {
             "dist": "TruncatedLogNormal",
@@ -966,6 +971,10 @@ def _mapping_to_numpyro_distribution(value: Mapping[str, Any]) -> dist.Distribut
         )
     if family in {"lognormal", "log-normal", "log_normal"}:
         return dist.LogNormal(value.get("loc", 0.0), value.get("scale", 1.0))
+    if family == "truncatedsplitnormal":
+        return TruncatedSplitNormal(
+            value["loc"], value["scale_low"], value["scale_high"], low=value["low"], high=value["high"]
+        )
     if family == "splitnormal":
         return SplitNormal(value.get("loc", 0.0), value.get("scale_low", 1.0), value.get("scale_high", 1.0))
     if family == "truncatedlognormal":

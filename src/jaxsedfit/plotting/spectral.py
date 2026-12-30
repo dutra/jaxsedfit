@@ -166,7 +166,8 @@ def filter_half_width_angstrom(filt):
         Filter-like object with ``wave`` and ``transmission`` arrays.
     """
     filt_wave = _filter_wave_to_angstrom_array(filt.wave)
-    filt_trans = np.asarray(filt.transmission, dtype=float)
+    # LoadedFilter.transmission lives on work_wave, not on the native wavelength grid.
+    filt_trans = np.asarray(getattr(filt, "native_transmission", filt.transmission), dtype=float)
     support = filt_wave[filt_trans > 0.01 * np.nanmax(filt_trans)]
     if support.size >= 2:
         return 0.5 * float(support.max() - support.min())
@@ -182,7 +183,7 @@ def plot_filter_metadata(fitter, bands):
     bands : sequence[str]
         Photometric band names.
     """
-    filters = _get_sdss_filters()
+    filters = getattr(fitter, "psf_filters", None) or _get_sdss_filters()
     filt_list = [filters.get(str(band)) for band in bands]
     valid = np.asarray([filt is not None for filt in filt_list], dtype=bool)
     filt_list = [filt for filt in filt_list if filt is not None]
@@ -364,82 +365,17 @@ def plot_initialization(
     return fig
 
 
-def synthetic_photometry_for_plot(fitter, model_attr='model_total'):
-    """Return rest-frame synthetic photometry points for plotting, if available.
-
-    Parameters
-    ----------
-    fitter : JAXQSOFit
-        Fitted object containing PSF photometry metadata and model arrays.
-    model_attr : str, optional
-        Name of the model array attribute to project through the filters.
-    """
-    if not bool(getattr(fitter, 'use_psf_phot', False)):
+def synthetic_photometry_for_plot(fitter):
+    """Return fitted PSF predictions in the same bands as the measured points."""
+    model = getattr(fitter, "psf_model_flux", None)
+    if model is None:
         return None
-    bands = list(getattr(fitter, 'psf_bands', []) or [])
-    mag_errs = np.asarray(getattr(fitter, 'psf_mag_errs', []), dtype=float)
-    if len(bands) == 0 or mag_errs.size != len(bands):
+    observed = observed_photometry_for_plot(fitter)
+    if observed is None:
         return None
-    if not hasattr(fitter, 'wave') or len(getattr(fitter, 'wave', [])) == 0:
-        return None
+    x, width, _, _ = observed
+    return x, width, model, None
 
-    model_rf = np.asarray(getattr(fitter, model_attr, []), dtype=float)
-    if model_rf.size != len(fitter.wave) or not np.any(np.isfinite(model_rf)):
-        return None
-
-    wave_rf = np.asarray(fitter.wave, dtype=float)
-    z = float(getattr(fitter, 'z', 0.0))
-    wave_obs = wave_rf * (1.0 + z)
-    flam_obs = model_rf / max(1.0 + z, 1e-8)
-    filters = _get_sdss_filters()
-    c_ang_s = 2.99792458e18
-
-    x_rf, xerr_rf, y_rf, yerr_rf = [], [], [], []
-    for band, mag_err in zip(bands, mag_errs):
-        filt = filters.get(str(band))
-        if filt is None or not np.isfinite(mag_err) or mag_err <= 0:
-            continue
-
-        filt_wave = _filter_wave_to_angstrom_array(filt.wave)
-        filt_trans = np.asarray(filt.transmission, dtype=float)
-        trans = np.interp(wave_obs, filt_wave, filt_trans, left=0.0, right=0.0)
-        trans = np.clip(trans, 0.0, None)
-        flam_obs_cgs = 1e-17 * flam_obs
-        num = float(np.trapezoid(flam_obs_cgs * trans * wave_obs, wave_obs))
-        den = float(np.trapezoid(trans * c_ang_s / np.clip(wave_obs, 1e-8, None), wave_obs))
-        if not np.isfinite(num) or not np.isfinite(den) or num <= 0 or den <= 0:
-            continue
-
-        mag_syn = -2.5 * np.log10(num / den) - 48.60
-        if not np.isfinite(mag_syn):
-            continue
-
-        eff_wave_obs = _filter_wave_to_angstrom_scalar(filt.effective_wavelength)
-        support = filt_wave[filt_trans > 0.01 * np.nanmax(filt_trans)]
-        if support.size >= 2:
-            half_width_obs = 0.5 * float(support.max() - support.min())
-        else:
-            half_width_obs = 0.0
-
-        fnu_obs = 10.0 ** (-0.4 * (mag_syn + 48.60))
-        flam_band_obs_cgs = fnu_obs * c_ang_s / max(eff_wave_obs ** 2, 1e-30)
-        flam_band_obs = flam_band_obs_cgs / 1e-17
-        flam_band_rf = flam_band_obs * (1.0 + z)
-        flam_band_rf_err = flam_band_rf * (0.4 * np.log(10.0) * float(mag_err))
-
-        x_rf.append(eff_wave_obs / (1.0 + z))
-        xerr_rf.append(half_width_obs / (1.0 + z))
-        y_rf.append(flam_band_rf)
-        yerr_rf.append(flam_band_rf_err)
-
-    if len(x_rf) == 0:
-        return None
-    return (
-        np.asarray(x_rf, dtype=float),
-        np.asarray(xerr_rf, dtype=float),
-        np.asarray(y_rf, dtype=float),
-        np.asarray(yerr_rf, dtype=float),
-    )
 
 def observed_photometry_for_plot(fitter):
     """Return rest-frame observed PSF photometry points for plotting, if available.
@@ -713,7 +649,7 @@ def plot_spectrum(fitter, **kwargs):
     """
     return fitter.plot_fig(**kwargs)
 
-def _scale_spectrum_panel(ax, wave, flux):
+def _scale_spectrum_panel(ax, wave, flux, photometry_max=0.0):
     """Keep narrow peaks from setting the scale of the entire spectrum."""
     wave = np.asarray(wave, dtype=float)
     flux = np.asarray(flux, dtype=float)
@@ -723,7 +659,7 @@ def _scale_spectrum_panel(ax, wave, flux):
     lo, hi = np.percentile(flux[valid], [1, 99])
     if hi <= 0:
         return  # Keep Matplotlib autoscaling for nonpositive spectra.
-    top = 1.1 * hi
+    top = 1.1 * max(hi, photometry_max)
     ax.set_ylim(min(-0.045 * top, 1.1 * lo), top)
 
     # Mark the maximum of each off-scale region without changing the data.
@@ -1015,27 +951,12 @@ def plot_fig(fitter, save_fig_path=None, broad_fwhm=1200, plot_legend=True, ylim
             label='PSF photometry',
         )
 
-    syn_phot_points = synthetic_photometry_for_plot(
-        fitter,
-        model_attr='psf_model' if use_psf_space else 'model_total'
-    )
+    syn_phot_points = synthetic_photometry_for_plot(fitter)
     if syn_phot_points is not None:
-        phot_x, phot_xerr, phot_y, phot_yerr = syn_phot_points
-        ax.errorbar(
-            phot_x,
-            phot_y,
-            yerr=phot_yerr,
-            xerr=phot_xerr,
-            fmt='o',
-            ms=7,
-            color=PLOT_COLORS["model"],
-            mec='white',
-            mew=0.8,
-            elinewidth=1.0,
-            capsize=3,
-            alpha=0.95,
-            zorder=8,
-            label='synthetic photometry',
+        phot_x, _, phot_y, _ = syn_phot_points
+        ax.plot(
+            phot_x, phot_y, 'o', ms=6, color=PLOT_COLORS["model"],
+            mec='white', mew=0.8, alpha=0.95, zorder=9, label='PSF model',
         )
 
     # Plot posterior-median individual Gaussian line-component profiles.
@@ -1089,9 +1010,18 @@ def plot_fig(fitter, save_fig_path=None, broad_fwhm=1200, plot_legend=True, ylim
                     )
                     drew_narrow_label = True
 
-    ax.set_xlim(fitter.wave.min(), fitter.wave.max())
+    xmin, xmax = fitter.wave.min(), fitter.wave.max()
+    photometry_max = 0.0
+    if obs_phot_points is not None:
+        x, width, y, err = obs_phot_points
+        xmin = min(xmin, np.min(x - width))
+        xmax = max(xmax, np.max(x + width))
+        photometry_max = np.max(y + err)
+    if syn_phot_points is not None:
+        photometry_max = max(photometry_max, np.nanmax(syn_phot_points[2]))
+    ax.set_xlim(xmin, xmax)
     if ylims is None:
-        _scale_spectrum_panel(ax, fitter.wave, fitter.flux)
+        _scale_spectrum_panel(ax, fitter.wave, fitter.flux, photometry_max)
     else:
         ax.set_ylim(ylims[0], ylims[1])
 

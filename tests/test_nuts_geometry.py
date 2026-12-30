@@ -6,10 +6,12 @@ import numpy as np
 import numpyro
 import numpyro.distributions as dist
 import pytest
+from jax import random
 from numpyro.handlers import reparam, scope, seed, substitute, trace
 from numpyro.infer import MCMC, NUTS
 from numpyro.infer.util import log_density
 
+from jaxsedfit.fitting.approximate import _draw_from_hessian
 from jaxsedfit.fitting.core import (
     _AdditivePivotReparam,
     _joint_dense_mass_blocks,
@@ -20,7 +22,9 @@ from jaxsedfit.fitting.core import (
 )
 from jaxsedfit.fitting.inference import nuts_metric_diagnostics, nuts_transition_diagnostics
 from jaxsedfit.config import InferenceConfig
+from jaxsedfit.fitting.refinement import LaplaceRefiner
 from jaxsedfit.model.joint_spectrum import _spectrum_continuum_log_pivot
+from jaxsedfit.model.priors import _sample_velocity_prior
 
 
 def _pivoted_scalar_model():
@@ -512,3 +516,43 @@ def test_callback_gradient_nuts_matches_plain_nuts():
     assert set(actual) == {"scale", "loc", "total"}
     for name in expected:
         np.testing.assert_allclose(actual[name], expected[name], rtol=1e-8, atol=1e-10)
+
+
+def _velocity_model(prior_config=None, obs=40.0):
+    v = _sample_velocity_prior(prior_config or {}, "gal_v_kms", dist.Normal(0.0, 150.0))
+    numpyro.sample("y", dist.Normal(v, 100.0), obs=obs)
+
+
+def test_velocity_prior_is_sampled_in_units_of_its_width():
+    prepared, init, replaced = _prepare_nuts_reparameterization(_velocity_model, {"gal_v_kms": np.array(75.0)}, 3)
+    assert replaced == {"gal_v_kms": "gal_v_kms_std"}
+    np.testing.assert_allclose(init["gal_v_kms_std"], 0.5)
+    sites = trace(seed(substitute(prepared, data=init), 0)).get_trace()
+    assert sites["gal_v_kms"]["type"] == "deterministic"
+    np.testing.assert_allclose(sites["gal_v_kms"]["value"], 75.0)
+
+    # Same density as the plain km/s prior, up to the constant ln(150).
+    def difference(v):
+        raw = log_density(_velocity_model, (), {}, {"gal_v_kms": v})[0]
+        return log_density(prepared, (), {}, {"gal_v_kms_std": v / 150.0})[0] - raw
+
+    np.testing.assert_allclose([difference(v) for v in (-300.0, 0.0, 75.0)], np.log(150.0), rtol=1e-6)
+
+
+def test_velocity_prior_keeps_other_families_in_km_s():
+    model = lambda: _velocity_model({"gal_v_kms": dist.Uniform(-300.0, 800.0)})
+    _, init, replaced = _prepare_nuts_reparameterization(model, {"gal_v_kms": np.array(75.0)}, 3)
+    assert replaced == {} and init == {"gal_v_kms": np.array(75.0)}
+    custom = lambda: _velocity_model({"gal_v_kms": dist.Normal(10.0, 50.0)})
+    _, init, _ = _prepare_nuts_reparameterization(custom, {"gal_v_kms": np.array(35.0)}, 3)
+    np.testing.assert_allclose(init["gal_v_kms_std"], 0.5)
+
+
+def test_laplace_velocity_width_is_not_floored_at_one_km_s():
+    refiner = LaplaceRefiner(_velocity_model)
+    point, _, report, (x, h) = refiner.refine({"gal_v_kms": 0.0})
+    assert report["certified"]
+    precision = 1 / 150.0**2 + 1 / 100.0**2
+    np.testing.assert_allclose(point["gal_v_kms"], 40.0 / 100.0**2 / precision, rtol=1e-4)
+    draws, _ = _draw_from_hessian(x, h, refiner.unravel, refiner.transforms, 4000, random.PRNGKey(0))
+    np.testing.assert_allclose(np.std(draws["gal_v_kms"]), precision**-0.5, rtol=0.05)

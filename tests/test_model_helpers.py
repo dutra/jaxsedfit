@@ -2066,6 +2066,7 @@ def test_context_builds_spectrum_resolution_host_basis(monkeypatch):
     assert context.spec_host_basis_jax is not None
     assert np.asarray(context.spec_rest_wave_jax).tolist() == pytest.approx(np.asarray(cfg.spectroscopy.wave_obs) / 1.1)
     assert context.spec_host_basis_jax.rest_llambda.shape[-1] == len(cfg.spectroscopy.wave_obs)
+    assert context.host_basis_jax.rest_llambda.dtype == context.spec_host_basis_jax.rest_llambda.dtype == jnp.float64
 
 
 def test_context_builds_spectrum_host_basis(monkeypatch):
@@ -2539,6 +2540,7 @@ def test_plot_spectrum_adapts_joint_predictive(monkeypatch):
         captured["custom_line_components"] = dict(self.custom_line_components)
         captured["pred_bands"] = self.pred_bands
         captured["use_psf_phot"] = self.use_psf_phot
+        captured["psf_points"] = spectral_plotting.synthetic_photometry_for_plot(self)
         captured["psf_bands"] = list(self.psf_bands)
         captured["psf_mags"] = np.asarray(self.psf_mags)
         captured["psf_mag_errs"] = np.asarray(self.psf_mag_errs)
@@ -2564,6 +2566,8 @@ def test_plot_spectrum_adapts_joint_predictive(monkeypatch):
         ),
     )
     fitter.context = SimpleNamespace(
+        filters=[SimpleNamespace(effective_wavelength=w, wave=np.array([w-100, w+100]),
+                                 native_transmission=np.ones(2), transmission=np.ones(3)) for w in (34000, 6250, 3500, 4700, 9000, 7600)],
         fluxes=np.asarray([1.0, 2.0, 4.0, 3.0, 5.0, -1.0]),
         errors=np.asarray([0.1, 0.2, 0.8, 0.3, 0.5, 0.1]),
         data_mask=np.asarray([True, True, True, True, False, True]),
@@ -2576,6 +2580,7 @@ def test_plot_spectrum_adapts_joint_predictive(monkeypatch):
     def _fake_predict(posterior="latest", *, extra_return_sites=()):
         captured["extra_return_sites"] = tuple(extra_return_sites)
         return {
+            "pred_fluxes": np.array([[1., 2., 4., 3., 5., 6.], [1., 4., 6., 3., 5., 6.]]),
             "obs_wave": np.asarray([[4000.0, 5000.0, 6000.0], [4000.0, 5000.0, 6000.0]]),
             "pred_spectrum_fluxes": np.asarray([[1.1, 2.2, 3.3], [1.3, 2.4, 3.5]]),
             "spec_host_model_fluxes": np.asarray([[0.2, 0.3, 0.4], [0.25, 0.35, 0.45]]),
@@ -2658,6 +2663,12 @@ def test_plot_spectrum_adapts_joint_predictive(monkeypatch):
     assert "narrow_lines" in captured["pred_bands"]
     assert captured["use_psf_phot"] is True
     assert captured["psf_bands"] == ["u", "r"]
+    x, width, model, err = captured["psf_points"]
+    np.testing.assert_allclose(x, [1750., 3125.])
+    np.testing.assert_allclose(width, [50., 50.])
+    np.testing.assert_allclose(model, JAXSEDFit._mjy_to_rest_flambda_1e17(
+        np.array([3500., 6250.]), np.array([5., 3.]), 1.0))
+    assert err is None
     np.testing.assert_allclose(
         captured["psf_mags"],
         -2.5 * np.log10(np.asarray([4.0, 2.0]) * 1.0e-26) - 48.60,
@@ -2986,18 +2997,21 @@ def test_unlabeled_photometry_without_scale_is_total_flux(monkeypatch):
     assert context.photometry_total_capture.tolist() == [True, True, True, False, False, False, True]
 
 
-def test_ssp_contraction_runs_in_basis_dtype_and_returns_float64():
+def test_ssp_contraction_preserves_small_weight_changes_even_with_legacy_basis():
     from jaxsedfit.model.stellar import _contract_ssp_basis
 
     rng = np.random.default_rng(0)
-    basis64 = jnp.asarray(10.0 ** rng.uniform(-30.0, 27.0, (3, 5, 7)))
-    weights = jnp.asarray(rng.random((3, 5)))
-    exact = jnp.tensordot(weights, basis64, axes=((0, 1), (0, 1)))
-    got32 = _contract_ssp_basis(weights, basis64.astype(jnp.float32), ((0, 1), (0, 1)))
-    got64 = _contract_ssp_basis(weights, basis64, ((0, 1), (0, 1)))
-    assert got32.dtype == jnp.float64 and got64.dtype == jnp.float64
-    np.testing.assert_allclose(got32, exact, rtol=1e-6)
-    np.testing.assert_array_equal(got64, exact)
+    weights = jnp.full((3, 5), 0.125, dtype=jnp.float64)
+    shifted = weights.at[0, 0].add(1e-10)
+    np.testing.assert_array_equal(shifted.astype(jnp.float32), weights.astype(jnp.float32))
+    for dtype in (jnp.float32, jnp.float64):
+        basis = jnp.asarray(rng.uniform(0.1, 1.0, (3, 5, 7)), dtype=dtype)
+        axes = ((0, 1), (0, 1))
+        result = _contract_ssp_basis(shifted, basis, axes, scale=3.0)
+        assert result.dtype == jnp.float64
+        expected = 3.0 * np.tensordot(shifted, np.asarray(basis, dtype=float), axes=axes)
+        np.testing.assert_allclose(result, expected, rtol=1e-14)
+        assert jnp.all(result > _contract_ssp_basis(weights, basis, axes, scale=3.0))
 
 
 def test_young_host_contraction_slices_the_young_ages():
@@ -3013,8 +3027,8 @@ def test_young_host_contraction_slices_the_young_ages():
     young = (10.0 ** lg_age * 1.0e3 <= 10.0).astype(float)
     expected = 3.0 * np.tensordot(np.asarray(host_state["host_ssp_weights"]) * young[None, :],
                                   np.asarray(basis.rest_llambda, dtype=float), axes=((0, 1), (0, 1)))
-    np.testing.assert_allclose(_young_host_rest_on_basis(context, host_state, basis), expected, rtol=1e-6)
+    np.testing.assert_allclose(_young_host_rest_on_basis(context, host_state, basis), expected, rtol=1e-13)
     # Traced ages fall back to the mask.
     traced = jax.jit(lambda a: _young_host_rest_on_basis(
         context, host_state, SimpleNamespace(ssp_lg_age_gyr=a, rest_llambda=basis.rest_llambda)))(jnp.asarray(lg_age))
-    np.testing.assert_allclose(traced, expected, rtol=1e-6)
+    np.testing.assert_allclose(traced, expected, rtol=1e-13)

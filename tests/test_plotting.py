@@ -642,3 +642,83 @@ def test_unusable_spectrum_preserves_axis_limits(value):
         np.testing.assert_allclose(ax.get_ylim(), [-10, 10])
     finally:
         plt.close(fig)
+
+
+def test_sed_residuals_use_saved_total_and_separate_reference_chi2():
+    ns = types.SimpleNamespace
+    fitter = ns(
+        config=ns(
+            observation=ns(object_id="scale-test"),
+            photometry=ns(filter_names=["g_sdss", "W1", "W2", "W3"],
+                          fluxes=[9.0] * 4, errors=[4.0] * 4),
+        ),
+        context=ns(
+            filters=[ns(effective_wavelength=x) for x in (4800, 34000, 46000, 120000)],
+            fluxes=np.array([2.5, 0.4, 1.4, 2.0]),
+            errors=np.full(4, 0.03),
+            data_mask=np.array([True, True, True, False]),
+            upper_limits=np.array([False, False, True, False]),
+        ),
+        predict=lambda posterior="latest": {
+            "obs_wave": np.array([[1000., 10000., 100000.]]),
+            "total_obs_sed": np.ones((1, 3)),
+            "pred_fluxes": np.ones((1, 4)),
+            "photometry_sigma_total": np.array([[0.1, 0.3, 0.5, 0.5]]),
+            "sed_reduced_chi2": np.array([9.]),
+            "sed_reduced_chi2_ref": np.array([1.23]),
+        },
+    )
+    fig = plot_fit_sed(fitter)
+    try:
+        ax = fig.axes[1]
+        np.testing.assert_allclose(ax.containers[0].lines[0].get_ydata(), [15., -2., np.nan, np.nan])
+        assert ax.get_ylim()[1] >= 16.0
+        assert [t.get_text() for t in ax.texts] == [r"$\chi^2_{\nu,\mathrm{ref}} = 1.23$"]
+    finally:
+        plt.close(fig)
+
+
+@pytest.mark.parametrize("replace_variability", [True, False])
+def test_sed_unsaved_scale_matches_per_band_likelihood(replace_variability):
+    from jaxsedfit.model.likelihood import photometric_loglike
+    from jaxsedfit.model.agn_variability import _agn_variability_nev
+
+    ns = types.SimpleNamespace
+    wave = np.array([34000., 4800., 6200.])
+    errors = np.array([0.02, 0.04, 0.06])
+    flux = np.array([1., 2., 3.])
+    agn, response = 0.7 * flux, 0.3 * flux
+    cfg = ns(
+        systematics_width=0.8, agn_systematics_width=0.9,
+        variability_uncertainty=True, attenuation_model_uncertainty=False,
+        lyman_break_uncertainty=False, use_local_line_photometry=False,
+        local_nebular_line_uncertainty_dex=0.3,
+        photometry_band_floor={"g_sdss": 0.05},
+        photometry_band_agn_width={"r_sdss": 0.12, "g_sdss": 0.0},
+        photometry_band_floor_replaces_variability=replace_variability,
+    )
+    fitter = ns(
+        config=ns(likelihood=cfg, photometry=ns(errors=errors, filter_names=["W1", "g_sdss", "r_sdss"])),
+        context=ns(filters=[ns(effective_wavelength=w) for w in wave], errors=errors),
+    )
+    pred = {
+        "pred_fluxes": flux[None], "agn_fluxes": agn[None],
+        "variability_component_fluxes": response[None],
+        "agn_variability_nev": np.array([_agn_variability_nev(1e38, 0.1)]),
+        "systematics_width": np.array([0.1]), "agn_systematics_width": np.array([0.4]),
+        "nebular_lines_fluxes": flux[None],
+    }
+    _, diag = photometric_loglike(
+        pred_fluxes=flux, obs_fluxes=flux, obs_errors=errors,
+        upper_limits=np.zeros(3, bool), data_mask=np.ones(3, bool),
+        systematics_width=0.1, agn_systematics_width=0.4,
+        likelihood_family="student_t", student_t_df=5.,
+        agn_component=agn, variability_component=response,
+        agn_bol_lum_w=1e38, agn_nev=0.1, variability_uncertainty=True,
+        attenuation_model_uncertainty=False, transmitted_fraction=np.ones(3),
+        lyman_break_uncertainty=False, filter_wavelength=wave, redshift=0.0,
+        band_floor_width=np.array([np.nan, 0.05, np.nan]),
+        band_agn_width=np.array([np.nan, 0., 0.12]),
+        band_floor_replaces_variability=replace_variability, return_diagnostics=True,
+    )
+    np.testing.assert_allclose(_median_effective_variance(fitter, pred), diag["sigma_total"] ** 2)

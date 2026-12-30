@@ -25,6 +25,64 @@ def _chi2_upper_limit(obs_fluxes, model_fluxes, total_variance):
     return -2.0 * jnp.log(0.5 * (1.0 + jax.scipy.special.erf(z)) + 1e-300)
 
 
+def _photometry_variance_terms(
+    *,
+    pred_fluxes,
+    obs_errors,
+    systematics_width,
+    agn_systematics_width,
+    agn_component,
+    variability_component,
+    variability_nev,
+    variability_uncertainty,
+    attenuation_model_uncertainty,
+    transmitted_fraction,
+    lyman_break_uncertainty,
+    filter_wavelength,
+    redshift,
+    nebular_line_component,
+    local_nebular_line_uncertainty_dex,
+    band_floor_width,
+    band_floor_replaces_variability,
+    band_agn_width,
+):
+    """Return variance, effective widths and variability variance in filter order."""
+    obs_variance = obs_errors**2
+    var_variance = jnp.where(variability_uncertainty, variability_nev * variability_component**2, 0.0)
+    # Model-uncertainty terms scale with the model flux, as in GRAHSP
+    # (dualsampler.chi2_with_norm: sys_variance = (sys_error * model_fluxes)**2).
+    # The AGN-template mismatch is an independent contribution.
+    total_width = systematics_width
+    agn_width = agn_systematics_width
+    if band_floor_width is not None:
+        band_floor_width = jnp.asarray(band_floor_width, dtype=jnp.float64)
+        floor_active = jnp.isfinite(band_floor_width)
+        total_width = jnp.where(floor_active, band_floor_width, systematics_width)
+        if band_floor_replaces_variability:
+            var_variance = jnp.where(floor_active, 0.0, var_variance)
+    if band_agn_width is not None:
+        band_agn_width = jnp.asarray(band_agn_width, dtype=jnp.float64)
+        agn_width = jnp.where(jnp.isfinite(band_agn_width), band_agn_width, agn_systematics_width)
+    sys_variance = (total_width * pred_fluxes) ** 2 + (agn_width * agn_component) ** 2
+    if nebular_line_component is not None:
+        nebular_line_component = jnp.nan_to_num(nebular_line_component, nan=0.0, posinf=1.0e30, neginf=-1.0e30)
+        nebular_line_sigma = jnp.expm1(
+            jnp.log(10.0) * jnp.maximum(jnp.asarray(local_nebular_line_uncertainty_dex, dtype=jnp.float64), 0.0)
+        )
+        sys_variance = sys_variance + (nebular_line_sigma * nebular_line_component) ** 2
+    if attenuation_model_uncertainty:
+        tf = jnp.clip(transmitted_fraction, 1e-4, 1.0)
+        neg_log = -jnp.log10(tf + 1e-4)
+        log_unc_frac = jnp.minimum(-4.0 + 2.0 * neg_log, -1.0)
+        att_unc = 10 ** log_unc_frac / tf
+        sys_variance = sys_variance + (att_unc * pred_fluxes) ** 2
+    if lyman_break_uncertainty:
+        ly_unc = jnp.where(filter_wavelength / (1.0 + redshift) < 1500.0, 1.0e8, 0.0)
+        sys_variance = sys_variance + (ly_unc * pred_fluxes) ** 2
+    raw_total_variance = obs_variance + sys_variance + var_variance
+    return raw_total_variance, total_width, agn_width, var_variance
+
+
 def photometric_loglike(
     pred_fluxes,
     obs_fluxes,
@@ -67,7 +125,7 @@ def photometric_loglike(
     data_mask : jax.Array
         Boolean mask of detected bands used in the likelihood, shape (n_filters,).
     systematics_width : float or jax.Array
-        Fractional systematic error, scaled by the observed flux.
+        Fractional systematic error, scaled by the model flux.
     likelihood_family : str
         Sampling distribution: ``"gaussian"`` or ``"student_t"``.
     student_t_df : float or jax.Array
@@ -145,40 +203,27 @@ def photometric_loglike(
     agn_component = jnp.nan_to_num(agn_component, nan=0.0, posinf=1.0e30, neginf=-1.0e30)
     variability_component = jnp.nan_to_num(variability_component, nan=0.0, posinf=1.0e30, neginf=-1.0e30)
     transmitted_fraction = jnp.nan_to_num(transmitted_fraction, nan=1.0e-4, posinf=1.0, neginf=1.0e-4)
-    obs_variance = obs_errors**2
     variability_nev = _agn_variability_nev(agn_bol_lum_w, agn_nev)
-    var_variance = jnp.where(variability_uncertainty, variability_nev * variability_component**2, 0.0)
-    # Model-uncertainty terms scale with the model flux, as in GRAHSP
-    # (dualsampler.chi2_with_norm: sys_variance = (sys_error * model_fluxes)**2).
-    # The AGN-template mismatch is an independent contribution.
-    total_width = systematics_width
-    agn_width = agn_systematics_width
-    if band_floor_width is not None:
-        band_floor_width = jnp.asarray(band_floor_width, dtype=jnp.float64)
-        floor_active = jnp.isfinite(band_floor_width)
-        total_width = jnp.where(floor_active, band_floor_width, systematics_width)
-        if band_floor_replaces_variability:
-            var_variance = jnp.where(floor_active, 0.0, var_variance)
-    if band_agn_width is not None:
-        band_agn_width = jnp.asarray(band_agn_width, dtype=jnp.float64)
-        agn_width = jnp.where(jnp.isfinite(band_agn_width), band_agn_width, agn_systematics_width)
-    sys_variance = (total_width * pred_fluxes) ** 2 + (agn_width * agn_component) ** 2
-    if nebular_line_component is not None:
-        nebular_line_component = jnp.nan_to_num(nebular_line_component, nan=0.0, posinf=1.0e30, neginf=-1.0e30)
-        nebular_line_sigma = jnp.expm1(
-            jnp.log(10.0) * jnp.maximum(jnp.asarray(local_nebular_line_uncertainty_dex, dtype=jnp.float64), 0.0)
-        )
-        sys_variance = sys_variance + (nebular_line_sigma * nebular_line_component) ** 2
-    if attenuation_model_uncertainty:
-        tf = jnp.clip(transmitted_fraction, 1e-4, 1.0)
-        neg_log = -jnp.log10(tf + 1e-4)
-        log_unc_frac = jnp.minimum(-4.0 + 2.0 * neg_log, -1.0)
-        att_unc = 10 ** log_unc_frac / tf
-        sys_variance = sys_variance + (att_unc * pred_fluxes) ** 2
-    if lyman_break_uncertainty:
-        ly_unc = jnp.where(filter_wavelength / (1.0 + redshift) < 1500.0, 1.0e8, 0.0)
-        sys_variance = sys_variance + (ly_unc * pred_fluxes) ** 2
-    raw_total_variance = obs_variance + sys_variance + var_variance
+    raw_total_variance, total_width, agn_width, var_variance = _photometry_variance_terms(
+        pred_fluxes=pred_fluxes,
+        obs_errors=obs_errors,
+        systematics_width=systematics_width,
+        agn_systematics_width=agn_systematics_width,
+        agn_component=agn_component,
+        variability_component=variability_component,
+        variability_nev=variability_nev,
+        variability_uncertainty=variability_uncertainty,
+        attenuation_model_uncertainty=attenuation_model_uncertainty,
+        transmitted_fraction=transmitted_fraction,
+        lyman_break_uncertainty=lyman_break_uncertainty,
+        filter_wavelength=filter_wavelength,
+        redshift=redshift,
+        nebular_line_component=nebular_line_component,
+        local_nebular_line_uncertainty_dex=local_nebular_line_uncertainty_dex,
+        band_floor_width=band_floor_width,
+        band_floor_replaces_variability=band_floor_replaces_variability,
+        band_agn_width=band_agn_width,
+    )
     variance_valid = jnp.isfinite(raw_total_variance) & (raw_total_variance > 0.0)
     total_variance = jnp.nan_to_num(raw_total_variance, nan=1.0e30, posinf=1.0e30, neginf=1.0e30)
     scale = jnp.sqrt(jnp.clip(total_variance, 1e-30, 1.0e60))

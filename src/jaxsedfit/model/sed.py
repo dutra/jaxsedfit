@@ -123,6 +123,7 @@ from .priors import (
     _sample_positive_distribution,
     _sample_prior,
     _sample_redshift,
+    _sample_velocity_prior,
 )
 from .stellar import (
     _build_host_state,
@@ -336,7 +337,7 @@ def evaluate_photometric_state(
     host_rest = host_state["host_rest"]
     host_kinematics_enabled = bool(fit_host and cfg.galaxy.fit_host_kinematics and spectroscopy_enabled)
     if host_kinematics_enabled:
-        gal_v_kms = _sample_prior(prior_config, "gal_v_kms", dist.Normal(0.0, 150.0))
+        gal_v_kms = _sample_velocity_prior(prior_config, "gal_v_kms", dist.Normal(0.0, 150.0))
         gal_sigma_kms = _sample_prior(prior_config, "gal_sigma_kms", dist.HalfNormal(150.0))
         # Fixed-redshift joint fits have a dense spectroscopic host basis below.
         # Apply LOS kinematics there only: the global SED grid is intentionally
@@ -2108,6 +2109,13 @@ def evaluate_photometric_state(
     # Reference (fixed-definition) photometric chi-square: the same variance
     # model with the fitted systematic and AGN-mismatch widths replaced by
     # fixed reference floors; diagnostics only.
+    # SDSS ugriz uses one fixed 5% floor for the reference statistic.
+    # Other instruments retain the global reference terms, independent
+    # of any noise parameters learned by the fit.
+    sdss_ref = jnp.asarray(
+        [name in {"u_sdss", "g_sdss", "r_sdss", "i_sdss", "z_sdss"}
+         for name in cfg.photometry.filter_names], dtype=bool
+    ) if cfg.photometry is not None else jnp.zeros_like(pred_fluxes, dtype=bool)
     _, sed_ref = photometric_loglike(
         pred_fluxes=pred_fluxes,
         obs_fluxes=obs_fluxes,
@@ -2132,6 +2140,9 @@ def evaluate_photometric_state(
         redshift=redshift,
         nebular_line_component=local_nebular_line_fluxes,
         local_nebular_line_uncertainty_dex=cfg.likelihood.local_nebular_line_uncertainty_dex,
+        band_floor_width=jnp.where(sdss_ref, 0.05, jnp.nan),
+        band_floor_replaces_variability=True,
+        band_agn_width=jnp.where(sdss_ref, 0.0, jnp.nan),
         return_diagnostics=True,
     )
     sed_chi2_ref = sed_ref["chi2"]

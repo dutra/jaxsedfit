@@ -10,7 +10,13 @@ import numpyro
 import numpyro.distributions as dist
 
 from ..context.build import ModelContext
-from ..spectral.reparameterization import SplitNormal
+from ..spectral.reparameterization import (
+    NORMAL_LOGNORMAL_STANDARDIZATION,
+    SplitNormal,
+    TruncatedSplitNormal,
+    UnitScaleNormal,
+    standardized_prior_site,
+)
 from .utils import _np_to_jnp
 
 
@@ -42,6 +48,8 @@ def _prior_distribution(prior_config: dict[str, Any], key: str, default_distribu
         loc = jnp.asarray(cfg.get("loc", 0.0), dtype=jnp.float64)
         scale = jnp.maximum(jnp.asarray(cfg.get("scale", 1.0), dtype=jnp.float64), 1.0e-6)
         return dist.Normal(loc, scale)
+    if family == "truncatedsplitnormal":
+        return TruncatedSplitNormal(cfg["loc"], cfg["scale_low"], cfg["scale_high"], low=cfg["low"], high=cfg["high"])
     if family == "splitnormal":
         return SplitNormal(cfg.get("loc", 0.0), cfg.get("scale_low", 1.0), cfg.get("scale_high", 1.0))
     if family in {"truncatednormal", "truncated_normal", "truncnormal", "truncnorm"}:
@@ -87,6 +95,32 @@ def _sample_prior(prior_config: dict[str, Any], key: str, default_distribution):
         Distribution used when ``key`` is not configured.
     """
     return numpyro.sample(key, _prior_distribution(prior_config, key, default_distribution))
+
+
+def _sample_velocity_prior(prior_config: dict[str, Any], key: str, default_distribution):
+    """Sample a velocity in km/s, moving Normal priors in units of their width.
+
+    The prior and the physical site are those of :func:`_sample_prior`. NUTS and
+    the Laplace fit then see a unit-width coordinate instead of raw km/s, where the
+    unit floor on their curvature is far too narrow. Other priors are sampled as is.
+
+    Parameters
+    ----------
+    prior_config : dict[str, Any]
+        Flat prior mapping keyed by NumPyro site name.
+    key : str
+        NumPyro site name, also used as the prior key.
+    default_distribution : numpyro distribution
+        Distribution used when ``key`` is not configured.
+    """
+    prior = _prior_distribution(prior_config, key, default_distribution)
+    if type(prior) is not dist.Normal or prior.batch_shape or prior.event_shape:
+        return numpyro.sample(key, prior)
+    return numpyro.sample(
+        key,
+        UnitScaleNormal(prior.loc, prior.scale),
+        infer={NORMAL_LOGNORMAL_STANDARDIZATION: {"auxiliary_name": standardized_prior_site(key)}},
+    )
 
 
 def _sample_log_positive_from_distribution(

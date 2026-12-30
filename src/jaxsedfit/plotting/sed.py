@@ -522,77 +522,57 @@ def _to_display_flux_density(obs_wave: np.ndarray, sed: np.ndarray) -> np.ndarra
 
 
 def _median_effective_variance(fitter, pred: dict[str, Any]) -> np.ndarray:
-    """Rebuild the model's effective variance from predictive median sites.
+    """Use the fitted likelihood scale, including any per-filter overrides.
 
-    Parameters
-    ----------
-    fitter : JAXSEDFit
-        Fitted object containing configuration and photometry context.
-    pred : mapping
-        Predictive arrays returned by :meth:`jaxsedfit.JAXSEDFit.predict`.
+    A saved total already includes the measurement errors. For predictions
+    without that site evaluate the likelihood variance at the median sites.
     """
-    pred_fluxes = np.asarray(_median_site(pred, "pred_fluxes"), dtype=float)
-    agn_fluxes = np.asarray(_median_site(pred, "agn_fluxes"), dtype=float) if "agn_fluxes" in pred else np.zeros_like(pred_fluxes)
-    agn_variability_nev = float(np.median(np.asarray(pred["agn_variability_nev"], dtype=float))) if "agn_variability_nev" in pred else 0.0
-    transmitted_fraction = (
-        np.asarray(_median_site(pred, "transmitted_fraction_fluxes"), dtype=float)
-        if "transmitted_fraction_fluxes" in pred
-        else np.ones_like(pred_fluxes)
-    )
-    filter_wavelength = np.asarray([flt.effective_wavelength for flt in fitter.context.filters], dtype=float)
-    redshift = float(np.median(np.asarray(pred["redshift_fit"], dtype=float))) if "redshift_fit" in pred else 0.0
-    obs_errors = np.asarray(getattr(fitter.context, "errors", fitter.config.photometry.errors), dtype=float)
-    cfg = getattr(fitter.config, "likelihood", None)
+    from ..model.likelihood import _photometry_variance_terms
+    from ..model.sed import _photometry_band_values
+
+    flux = _median_site(pred, "pred_fluxes")
+    if "photometry_sigma_total" in pred:
+        sigma = _median_site(pred, "photometry_sigma_total")
+        if sigma.shape != flux.shape:
+            raise ValueError("photometry_sigma_total must match the model filter order and shape.")
+        return np.where(sigma > 0, sigma**2, np.nan)
+
+    config = fitter.config
+    cfg = getattr(config, "likelihood", None)
+    errors = np.asarray(getattr(fitter.context, "errors", config.photometry.errors), dtype=float)
     if cfg is None:
-        class _FallbackLikelihood:
-            """Minimal likelihood configuration used when old fitter objects lack one."""
+        return errors**2
 
-            systematics_width = 0.0
-            agn_systematics_width = 0.0
-            variability_uncertainty = False
-            attenuation_model_uncertainty = False
-            lyman_break_uncertainty = False
+    def scalar(key, fallback):
+        return float(np.median(np.asarray(pred.get(key, fallback), dtype=float)))
 
-        cfg = _FallbackLikelihood()
-
-    obs_variance = obs_errors**2
-    systematics_width = (
-        float(np.median(np.asarray(pred["systematics_width"], dtype=float)))
-        if "systematics_width" in pred
-        else float(cfg.systematics_width)
+    agn = _median_site(pred, "agn_fluxes") if "agn_fluxes" in pred else np.zeros_like(flux)
+    local_lines = None
+    if getattr(cfg, "use_local_line_photometry", True) and "nebular_lines_fluxes" in pred:
+        local_lines = _median_site(pred, "nebular_lines_fluxes")
+    variance, _, _, _ = _photometry_variance_terms(
+        pred_fluxes=flux,
+        obs_errors=errors,
+        systematics_width=scalar("systematics_width", cfg.systematics_width),
+        agn_systematics_width=scalar("agn_systematics_width", getattr(cfg, "agn_systematics_width", 0.0)),
+        agn_component=agn,
+        variability_component=(_median_site(pred, "variability_component_fluxes")
+                               if "variability_component_fluxes" in pred else agn),
+        variability_nev=scalar("agn_variability_nev", 0.0),
+        variability_uncertainty=cfg.variability_uncertainty,
+        attenuation_model_uncertainty=cfg.attenuation_model_uncertainty,
+        transmitted_fraction=(_median_site(pred, "transmitted_fraction_fluxes")
+                              if "transmitted_fraction_fluxes" in pred else np.ones_like(flux)),
+        lyman_break_uncertainty=cfg.lyman_break_uncertainty,
+        filter_wavelength=np.asarray([flt.effective_wavelength for flt in fitter.context.filters]),
+        redshift=scalar("redshift_fit", getattr(getattr(config, "observation", None), "redshift", 0.0)),
+        nebular_line_component=local_lines,
+        local_nebular_line_uncertainty_dex=getattr(cfg, "local_nebular_line_uncertainty_dex", 0.0),
+        band_floor_width=_photometry_band_values(config, "photometry_band_floor"),
+        band_floor_replaces_variability=getattr(cfg, "photometry_band_floor_replaces_variability", False),
+        band_agn_width=_photometry_band_values(config, "photometry_band_agn_width"),
     )
-    agn_systematics_width = (
-        float(np.median(np.asarray(pred["agn_systematics_width"], dtype=float)))
-        if "agn_systematics_width" in pred
-        else float(getattr(cfg, "agn_systematics_width", 0.0))
-    )
-    sys_variance = (systematics_width * pred_fluxes) ** 2 + (agn_systematics_width * agn_fluxes) ** 2
-    if "nebular_lines_fluxes" in pred:
-        nebular_lines = np.asarray(
-            _median_site(pred, "nebular_lines_fluxes"), dtype=float
-        )
-        nebular_line_uncertainty_dex = max(
-            float(getattr(cfg, "local_nebular_line_uncertainty_dex", 0.0)),
-            0.0,
-        )
-        nebular_line_sigma = np.expm1(
-            np.log(10.0) * nebular_line_uncertainty_dex
-        )
-        sys_variance = sys_variance + (nebular_line_sigma * nebular_lines) ** 2
-    # The model records the variable component it used (gray total AGN or the
-    # wavelength-scaled disk); older predictive outputs fall back to the total AGN.
-    variability_component = np.asarray(_median_site(pred, "variability_component_fluxes"), dtype=float) if "variability_component_fluxes" in pred else agn_fluxes
-    var_variance = np.where(bool(cfg.variability_uncertainty), agn_variability_nev * variability_component**2, 0.0)
-    if cfg.attenuation_model_uncertainty:
-        tf = np.clip(transmitted_fraction, 1e-4, 1.0)
-        neg_log = -np.log10(tf + 1e-4)
-        log_unc_frac = np.minimum(-4.0 + 2.0 * neg_log, -1.0)
-        att_unc = 10 ** log_unc_frac / tf
-        sys_variance = sys_variance + (att_unc * pred_fluxes) ** 2
-    if cfg.lyman_break_uncertainty:
-        ly_unc = np.where(filter_wavelength / (1.0 + redshift) < 1500.0, 1.0e8, 0.0)
-        sys_variance = sys_variance + (ly_unc * pred_fluxes) ** 2
-    return np.nan_to_num(obs_variance + sys_variance + var_variance, nan=1.0e30, posinf=1.0e30, neginf=1.0e30)
+    return np.asarray(variance, dtype=float)
 
 
 def _place_overlapping_band_annotations(
@@ -1000,11 +980,12 @@ def plot_fit_sed(
 
         if ax_resid is not None:
             eff_variance = _median_effective_variance(fitter, pred)
-            eff_sigma = np.sqrt(np.clip(eff_variance, 1e-30, 1.0e60))
+            eff_sigma = np.sqrt(eff_variance)
             upper_limits = np.asarray(getattr(fitter.context, "upper_limits", np.zeros_like(obs_flux, dtype=bool)), dtype=bool)
-            finite_chi2 = np.isfinite(obs_flux) & np.isfinite(model_flux) & np.isfinite(eff_sigma) & (eff_sigma > 0.0) & (~upper_limits)
+            detected = np.asarray(getattr(fitter.context, "data_mask", ~upper_limits), dtype=bool)
             resid = _standardized_residuals(obs_flux, model_flux, eff_sigma)
-            resid = np.where(finite_chi2, resid, np.nan)
+            resid = np.where(detected & ~upper_limits, resid, np.nan)
+            finite_chi2 = np.isfinite(resid)
             ax_resid.errorbar(
                 phot_wave,
                 resid,
@@ -1015,20 +996,20 @@ def plot_fit_sed(
                 capsize=2,
             )
             ax_resid.axhline(0.0, color="black", lw=1.0, ls="--")
-            if "sed_reduced_chi2" in pred:
-                reduced_chi2 = float(
-                    np.median(np.asarray(pred["sed_reduced_chi2"], dtype=float))
-                )
-            elif np.any(finite_chi2):
-                chi2 = float(np.sum(resid[finite_chi2] ** 2))
-                reduced_chi2 = chi2 / max(1, int(np.sum(finite_chi2)))
+            if "sed_reduced_chi2_ref" in pred:
+                reduced_chi2 = float(np.median(pred["sed_reduced_chi2_ref"]))
+                label = r"\chi^2_{\nu,\mathrm{ref}}"
+            elif "sed_reduced_chi2" in pred:
+                reduced_chi2 = float(np.median(pred["sed_reduced_chi2"]))
+                label = r"\chi^2_\nu"
             else:
-                reduced_chi2 = np.nan
+                reduced_chi2 = np.mean(resid[finite_chi2] ** 2) if finite_chi2.any() else np.nan
+                label = r"\chi^2_\nu"
             if np.isfinite(reduced_chi2):
                 ax_resid.text(
                     0.98,
                     0.05,
-                    rf"$\chi^2_\nu = {reduced_chi2:.2f}$",
+                    rf"${label} = {reduced_chi2:.2f}$",
                     transform=ax_resid.transAxes,
                     va="bottom",
                     ha="right",

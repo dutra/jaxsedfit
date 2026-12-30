@@ -402,3 +402,32 @@ def test_agn_floor_with_no_fitted_agn_noise(_fake_ssp):
     variance = np.square(cfg.photometry.errors) + (0.10 * pred)**2 + (0.15 * agn)**2
     expected = np.sum(np.square(np.asarray(cfg.photometry.fluxes) - pred) / variance)
     assert _v(tr, "sed_chi2") == pytest.approx(expected, rel=1e-10)
+
+
+def test_sdss_reference_floor_with_mixed_filters(_fake_ssp):
+    """Only SDSS gets the fixed 5% floor without AGN or variability scatter."""
+    cfg = _agn_scale_cfg(fit_host=False)
+    cfg.likelihood.variability_uncertainty = True
+    # Keep the likelihood identical when renaming the synthetic filters.
+    cfg.likelihood.photometry_band_floor = {}
+    cfg.likelihood.photometry_band_agn_width = {}
+    context = build_model_context(cfg)
+    latents = _agn_latents(context)
+    probe = np.asarray(_trace(context, latents)["pred_fluxes"]["value"])
+    cfg.photometry.errors = (probe * 0.02).tolist()
+    cfg.photometry.fluxes = (probe * [1.0, 0.8, 1.0]).tolist()
+    other = _v(_trace(build_model_context(cfg), latents), "sed_chi2_ref")
+    assert other > 0
+    cfg.photometry.fluxes = (probe * [1.1, 0.8, 1.1]).tolist()
+    control = _trace(build_model_context(cfg), latents)
+    for i, name in [(0, "g_sdss"), (2, "z_sdss")]:
+        cfg.photometry.filter_names[i] = name
+        cfg.filters.curves[i].name = name
+    tr = _trace(build_model_context(cfg), latents)
+    np.testing.assert_allclose(_trace_log_density(tr), _trace_log_density(control))
+    np.testing.assert_allclose(_v(tr, "spectroscopy_chi2_ref"), _v(control, "spectroscopy_chi2_ref"))
+    # The unnamed middle filter keeps its original nonzero contribution.
+    expected = other + 2 * 0.1**2 / (0.02**2 + 0.05**2)
+    np.testing.assert_allclose(_v(tr, "sed_chi2_ref"), expected, rtol=1e-8)
+    np.testing.assert_allclose(_v(tr, "sed_reduced_chi2"), expected / 3, rtol=1e-8)
+    assert _v(tr, "sed_n_eff") == 3

@@ -886,6 +886,7 @@ def test_host_kinematics_enabled_with_spectroscopy_samples_and_broadens(monkeypa
     assert calls["n"] == 1
     assert "gal_v_kms" in tr
     assert "gal_sigma_kms" in tr
+    assert tr["gal_v_kms"]["infer"]["spectral_normal_lognormal_standardization"]["auxiliary_name"] == "gal_v_kms_std"
 
 
 def test_joint_continuum_stage_keeps_feii_and_balmer_but_omits_lines(monkeypatch):
