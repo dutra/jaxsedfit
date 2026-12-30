@@ -39,7 +39,7 @@ resolves on the AGN configuration (see :doc:`agn`):
    cfg.agn.fit_balmer_continuum = True
    cfg.agn.tied_lines = True
 
-The spectral Fe II uses the jaxqsofit UV + optical Fe II template, the same
+The spectral Fe II uses the full Tsuzuki UV + optical Fe II template, the same
 template as the SED-scale Fe II (see the Fe II template section of :doc:`agn`).
 A K-component Fe II basis can replace it; the spectrum then fits the basis
 weights (see the Fe II basis section of :doc:`agn`).

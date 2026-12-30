@@ -177,12 +177,12 @@ class FilterSet:
     curves: Sequence[FilterCurve] = field(default_factory=list)
 
 
-FEII_TEMPLATE_NAME = "jaxqsofit"
+FEII_TEMPLATE_NAME = "composite_with_full_Tsuzuki06_UV_2200_3500"
 # Built-in K-component Fe II basis learned from DESI spectra (see FeIITemplate).
 # The single-template Fe II model (the composite, or inline lumin) is deprecated.
 FEII_DESI_NMF_BASIS_NAME = "desi_nmf"
 FEII_BUILTIN_TEMPLATE_NAMES = (FEII_TEMPLATE_NAME, FEII_DESI_NMF_BASIS_NAME)
-_REMOVED_FEII_TEMPLATE_NAMES = ("BruhweilerVerner08",)
+_REMOVED_FEII_TEMPLATE_NAMES = ("BruhweilerVerner08", "jaxqsofit")
 
 
 def _check_feii_template_name(name: str) -> None:
@@ -196,7 +196,7 @@ def _check_feii_template_name(name: str) -> None:
     if str(name) in _REMOVED_FEII_TEMPLATE_NAMES:
         raise ValueError(
             f"The Fe II template {name!r} was removed. The only built-in Fe II template is now "
-            f"{FEII_TEMPLATE_NAME!r} (the jaxqsofit UV + optical composite); drop "
+            f"{FEII_TEMPLATE_NAME!r} (the full Tsuzuki UV composite); drop "
             "agn.feii_template.name to use it, or pass inline agn.feii_template wave/lumin arrays. "
             "Results saved with the old template need an earlier jaxsedfit release."
         )
@@ -264,10 +264,10 @@ class FeIITemplate:
       (``resources/templates/feii_desi_nmf.npz``, key ``learned_range``). The
       file shipped now is PRELIMINARY (K = 4, 1306-7721 Å; use it over about
       2000-4000 Å, its optical Fe II is too weak and it has spurious peaks below 1600 Å).
-    - ``"jaxqsofit"`` (the current default, deprecated): the jaxqsofit
-      (PyQSOFit) composite of the Vestergaard & Wilkes (2001), Salviander et al.
-      (2007) and Tsuzuki et al. (2006) UV template and the Boroson & Green
-      (1992) optical template. Fitting with it, or with an inline single
+    - ``"composite_with_full_Tsuzuki06_UV_2200_3500"`` (default, deprecated)
+      combines Vestergaard & Wilkes (2001) below 2200 A, Tsuzuki et al.
+      (2006) from 2200 to 3500 A and Boroson & Green (1992) in the optical.
+      Fitting with it, or with an inline single
       ``lumin`` template, raises a DeprecationWarning.
 
     With inline arrays ``name`` is only a label. Give either ``lumin`` (one
