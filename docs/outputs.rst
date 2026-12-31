@@ -334,22 +334,16 @@ Aperture, calibration, and likelihood outputs
      - Spectroscopic log-likelihood contribution.
    * - ``sed_chi2``, ``spectroscopy_chi2``, ``joint_chi2``
      - dimensionless
-     - Sum of squared residuals standardized with reference floors for photometry and spectra, using the fitted SDSS width in its bands, and their sum. The QVC fields ending in ``_chi2_ref`` report these same values.
+     - Sum of squared residuals in fitted likelihood-scale units for detections, valid spectral pixels and their unweighted sum.
+   * - ``photometry_sigma_total``, ``spectrum_sigma_tot``
+     - mJy
+     - Per-band and per-pixel likelihood scales, including measurement errors. See :doc:`likelihood`.
    * - ``sed_n_eff``, ``spectroscopy_n_eff``, ``joint_n_eff``
      - effective count
      - Effective data counts used for each diagnostic.
    * - ``sed_reduced_chi2``, ``spectroscopy_reduced_chi2``, ``joint_reduced_chi2``
      - dimensionless
-     - Corresponding chi2 divided by n_eff. These do not subtract the number of fitted parameters; they are diagnostics, not formal chi-square significance tests.
-   * - ``sed_chi2_ref``, ``spectroscopy_chi2_ref``, ``joint_chi2_ref``
-     - dimensionless
-     - Reference chi2 with a fixed variance that does not depend on any fitted noise parameter: spectra use err**2 + (reference_spectrum_floor * model)**2; photometry uses the photometric variance with the systematic and AGN widths fixed to reference_photometry_floor and reference_agn_floor; joint is their unweighted sum. Diagnostics only; they do not enter the likelihood (see :doc:`likelihood`).
-   * - ``spectroscopy_n_ref``, ``joint_n_ref``
-     - count
-     - Valid spectral pixels, and photometric detections plus valid pixels, behind the reference values.
-   * - ``sed_reduced_chi2_ref``, ``spectroscopy_reduced_chi2_ref``, ``joint_reduced_chi2_ref``
-     - dimensionless
-     - Reference chi2 divided by its count. Suited to quality cuts that should keep the same meaning across noise models and signal-to-noise. Only the spectral value has the definition of an earlier statistic (fixed 8% floor); the photometric and joint values are new statistics (see :doc:`likelihood`).
+     - Corresponding chi2 divided by the count of valid measurements. See :doc:`likelihood` for interpretation.
    * - ``transmitted_fraction_fluxes``
      - fraction per measurement
      - Band-projected attenuated/intrinsic direct-light ratio. Lightweight paths may return unity when this ratio is not needed.

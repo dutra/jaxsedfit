@@ -268,7 +268,7 @@ def test_plot_fit_sed_can_disable_band_annotations(tmp_path):
     assert output.stat().st_size > 0
 
 
-def test_plot_fit_sed_uses_likelihood_photometry_and_saved_chi2():
+def test_plot_fit_sed_uses_likelihood_photometry_and_plotted_chi2():
     class _Filter:
         def __init__(self, wavelength):
             self.effective_wavelength = wavelength
@@ -311,10 +311,10 @@ def test_plot_fit_sed_uses_likelihood_photometry_and_saved_chi2():
     np.testing.assert_allclose(residual_points.get_ydata(), [2.0, 1.0])
     assert fig.axes[1].get_ylabel() == _STANDARDIZED_RESIDUAL_LABEL
     chi2_labels = [
-        text for text in fig.axes[1].texts if r"\chi^2_\nu" in text.get_text()
+        text for text in fig.axes[1].texts if r"\chi^2/N" in text.get_text()
     ]
     assert len(chi2_labels) == 1
-    assert chi2_labels[0].get_text() == r"$\chi^2_\nu = 2.00$"
+    assert chi2_labels[0].get_text() == r"$\chi^2/N = 2.50$"
     assert chi2_labels[0].get_color() == "black"
 
     # Exercise the public API as well as the single-panel layout.
@@ -326,7 +326,7 @@ def test_plot_fit_sed_uses_likelihood_photometry_and_saved_chi2():
     assert single.axes[0].get_xscale() == "log"
     assert single.axes[0].get_yscale() == "log"
     np.testing.assert_allclose(single.axes[0].get_xlim(), fig.axes[0].get_xlim())
-    assert not any(r"\chi^2_\nu" in text.get_text() for text in single.axes[0].texts)
+    assert not any(r"\chi^2/N" in text.get_text() for text in single.axes[0].texts)
 
 
 def test_median_effective_variance_matches_nebular_and_lyman_terms():
@@ -644,7 +644,7 @@ def test_unusable_spectrum_preserves_axis_limits(value):
         plt.close(fig)
 
 
-def test_sed_residuals_use_saved_total_and_separate_reference_chi2():
+def test_sed_residuals_use_saved_total_and_plotted_chi2():
     ns = types.SimpleNamespace
     fitter = ns(
         config=ns(
@@ -665,7 +665,6 @@ def test_sed_residuals_use_saved_total_and_separate_reference_chi2():
             "pred_fluxes": np.ones((1, 4)),
             "photometry_sigma_total": np.array([[0.1, 0.3, 0.5, 0.5]]),
             "sed_reduced_chi2": np.array([9.]),
-            "sed_reduced_chi2_ref": np.array([1.23]),
         },
     )
     fig = plot_fit_sed(fitter)
@@ -673,7 +672,7 @@ def test_sed_residuals_use_saved_total_and_separate_reference_chi2():
         ax = fig.axes[1]
         np.testing.assert_allclose(ax.containers[0].lines[0].get_ydata(), [15., -2., np.nan, np.nan])
         assert ax.get_ylim()[1] >= 16.0
-        assert [t.get_text() for t in ax.texts] == [r"$\chi^2_{\nu,\mathrm{ref}} = 1.23$"]
+        assert [t.get_text() for t in ax.texts] == [r"$\chi^2/N = 114.50$"]
     finally:
         plt.close(fig)
 
@@ -722,3 +721,26 @@ def test_sed_unsaved_scale_matches_per_band_likelihood(replace_variability):
         band_floor_replaces_variability=replace_variability, return_diagnostics=True,
     )
     np.testing.assert_allclose(_median_effective_variance(fitter, pred), diag["sigma_total"] ** 2)
+
+
+def test_spectral_legend_and_likelihood_scale_residuals():
+    from jaxsedfit.plotting.spectral import plot_fig
+
+    wave = np.linspace(3100.0, 3300.0, 5)
+    zeros = np.zeros_like(wave)
+    flux = np.arange(1., 6.)
+    spec = types.SimpleNamespace(
+        wave=wave, flux=flux, err=np.ones(5), err_effective=np.full(5, 2.),
+        wave_prereduced=wave, flux_prereduced=flux, model_total=np.full(5, 3.),
+        f_pl_model=np.ones(5), host=zeros, f_fe_mgii_model=zeros, f_fe_balmer_model=zeros,
+        f_bc_model=zeros, f_line_model=zeros, save_fig=False,
+        custom_components={"jaxsedfit_torus": np.full(5, 2.)},
+    )
+    plot_fig(spec, show_plot=False, show_title=False, plot_1sigma=False)
+    try:
+        top, lower = spec.fig.axes
+        assert {"Torus", "power law"} <= set(top.get_legend_handles_labels()[1])
+        np.testing.assert_allclose(lower.lines[0].get_ydata(), (flux - 3.) / 2.)
+        assert [t.get_text() for t in lower.texts] == [r"$\chi^2/N = 0.50$"]
+    finally:
+        plt.close(spec.fig)

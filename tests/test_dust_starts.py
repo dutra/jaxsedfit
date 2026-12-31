@@ -24,7 +24,7 @@ def make_fit(monkeypatch, chi, width):
         numpyro.sample("log_stellar_mass", dist.Normal(10., 2.))
         numpyro.sample("log_agn_amp", dist.Normal(100., 3.))
         numpyro.sample("log_agn_systematics_width", dist.Normal(jnp.log(width), .4))
-        numpyro.deterministic("sed_reduced_chi2_ref", jnp.array(chi))
+        numpyro.deterministic("sed_reduced_chi2", jnp.array(chi))
 
     monkeypatch.setattr(core, "grahsp_photometric_model", model)
     monkeypatch.setattr(core, "build_model_context", lambda cfg: SimpleNamespace(mw_ebv=0.))

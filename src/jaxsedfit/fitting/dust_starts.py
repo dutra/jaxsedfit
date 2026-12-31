@@ -50,9 +50,9 @@ def dust_diagnostics(model, point):
     """Use the same reference errors and masks as the fitted likelihood."""
     trace = handlers.trace(handlers.substitute(model, data=point)).get_trace()
     metrics = {name: float(trace[name]["value"])
-               for name in ("sed_reduced_chi2_ref", "agn_systematics_width") if name in trace}
+               for name in ("sed_reduced_chi2", "agn_systematics_width") if name in trace}
     if "log_agn_systematics_width" in point:
         metrics["agn_systematics_width"] = float(jnp.exp(point["log_agn_systematics_width"]))
-    metrics["suspicious"] = (metrics.get("sed_reduced_chi2_ref", 0.) > 5.
+    metrics["suspicious"] = (metrics.get("sed_reduced_chi2", 0.) > 5.
                              or metrics.get("agn_systematics_width", 0.) > .5)
     return metrics

@@ -47,6 +47,16 @@ _CORNER_ONE_SIGMA_QUANTILES = (0.16, 0.5, 0.84)
 _STANDARDIZED_RESIDUAL_LABEL = "Std. Resid."
 
 
+def _label_residual_chi2(ax, residuals):
+    """Summarize the plotted residuals, including only the displayed data mask."""
+    valid = residuals[np.isfinite(residuals)]
+    if valid.size:
+        ax.text(
+            0.98, 0.05, rf"$\chi^2/N = {np.mean(valid**2):.2f}$",
+            transform=ax.transAxes, va="bottom", ha="right", color="black", fontsize=10,
+        )
+
+
 def _standardized_residuals(data, model, uncertainty):
     """Return ``(data - model) / uncertainty`` for valid measurements."""
     data = np.asarray(data, dtype=float)
@@ -998,26 +1008,7 @@ def plot_fit_sed(
                 capsize=2,
             )
             ax_resid.axhline(0.0, color="black", lw=1.0, ls="--")
-            if "sed_reduced_chi2_ref" in pred:
-                reduced_chi2 = float(np.median(pred["sed_reduced_chi2_ref"]))
-                label = r"\chi^2_{\nu,\mathrm{ref}}"
-            elif "sed_reduced_chi2" in pred:
-                reduced_chi2 = float(np.median(pred["sed_reduced_chi2"]))
-                label = r"\chi^2_\nu"
-            else:
-                reduced_chi2 = np.mean(resid[finite_chi2] ** 2) if finite_chi2.any() else np.nan
-                label = r"\chi^2_\nu"
-            if np.isfinite(reduced_chi2):
-                ax_resid.text(
-                    0.98,
-                    0.05,
-                    rf"${label} = {reduced_chi2:.2f}$",
-                    transform=ax_resid.transAxes,
-                    va="bottom",
-                    ha="right",
-                    color="black",
-                    fontsize=10,
-                )
+            _label_residual_chi2(ax_resid, resid)
 
         ax_sed.set_xscale("log")
         ax_sed.set_yscale("log")
