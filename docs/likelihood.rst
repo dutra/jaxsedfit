@@ -73,46 +73,27 @@ with :math:`\nu_s` = ``spectrum_student_t_df`` (5). `Spectral likelihood`_
 describes the jitter terms, and :doc:`spectroscopy` the scale and the model.
 
 Points with a non-finite model, flux or variance add :math:`-10^6` each instead of a
-likelihood term, so invalid regions of parameter space are rejected. The reported
-``sed_chi2``, ``spectroscopy_chi2`` and ``joint_chi2`` use fixed reference
-floors for quality cuts. QVC's ``*_chi2_ref`` fields contain the same values.
-The likelihood continues to use the fitted noise terms.
+likelihood term, so invalid regions of parameter space are rejected.
 
-.. math::
+For each model evaluation, ``sed_chi2`` sums squared residuals over photometric
+detections and ``spectroscopy_chi2`` over valid spectral pixels. Both use the
+model prediction and scale from the likelihood, including fitted per-band
+uncertainties and spectral jitter. Upper limits still enter the likelihood.
+The joint statistic adds both sums before dividing by the combined count.
 
-   \sigma_{{\rm ref},p}^2 = e_p^2 + \left( w_{\rm ref,spec}\, s M_p \right)^2,
+Plots report :math:`\chi^2/N`, the mean squared residual of the plotted model
+in likelihood-scale units, using the plotted subset. With posterior draws,
+this uses the median model and median scale at each point. It can differ
+from the median of the per-draw diagnostic.
 
-with :math:`w_{\rm ref,spec}` = ``reference_spectrum_floor`` (0.08), summed over
-every valid pixel with no likelihood weight; for the photometry,
-:math:`\sigma_{{\rm eff},b}^2` above with :math:`w_{\rm sys}` and
-:math:`w_{\rm AGN}` fixed to ``reference_photometry_floor`` (0.10) and
-``reference_agn_floor`` (0.15) instead of their fitted values, the other terms
-unchanged; and for the joint value the unweighted sum of the two over the sum of
-their counts.
+For Student t errors the scale differs from the standard deviation. At the
+true parameters the expected squared standardized residual for
+:math:`\nu > 2` is :math:`\nu/(\nu-2)`. These diagnostics have no parameter
+count subtraction and provide no formal goodness-of-fit p-value.
 
-Optional per-band floor and AGN-width overrides outside SDSS apply to the
-fitted likelihood only. For SDSS mean photometry, both likelihood and
-reference chi-square use the shared fitted ``s_sdss`` width with no extra AGN
-width or variability variance.
-
-Only the spectral reference has the same definition as an earlier statistic: the
-spectral chi-square of versions that used a fixed 8% spectral floor (same variance,
-same pixels, no weight). The photometric reference is a new statistic: earlier
-versions, like the current one, fitted the systematic and AGN-mismatch widths, so
-their photometric chi-square used the fitted widths, not fixed floors. The joint
-reference is new as well: earlier versions reported
-:math:`(\chi^2_{\rm sed} + w\,\chi^2_{\rm spec}) / (n_{\rm sed} + w\,n_{\rm spec})`
-with the fitted-width photometric term and a spectral weight :math:`w`, while the
-reference joint value is unweighted and uses the fixed-floor photometric term. A
-threshold set on an earlier statistic therefore has to be re-assessed for the
-photometric and joint references. Even for the spectrum, the same definition does not
-make the values equal to what an earlier version would have reported for the same
-data: the posterior is conditioned on the current likelihood and spectral model.
-
-The AGN floor multiplies the AGN band fluxes, which are evaluated only when an AGN
-term of the likelihood needs them (variability, or a fitted or non-zero
-``agn_systematics_width``). With AGN fitting on but none of those terms active, the
-AGN band fluxes are zero and ``reference_agn_floor`` has no effect.
+Loading an older bundle with fixed diagnostic floors invalidates the stored
+diagnostics. Regenerate predictions from the saved draws and reassess quality
+thresholds before comparing them with older catalog values.
 
 Calibration and error-model terms
 ---------------------------------

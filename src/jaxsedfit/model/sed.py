@@ -96,7 +96,6 @@ from .likelihood import (
     SDSS_MEAN_FILTERS,
     _sample_spectral_jitter_variance,
     photometric_loglike,
-    reference_spectroscopic_chi2,
     spectroscopic_loglike,
 )
 from .line_profiles import _line_gaussians
@@ -1211,9 +1210,6 @@ def evaluate_photometric_state(
     spec_chi2 = jnp.asarray(jnp.nan, dtype=jnp.float64)
     spec_n_eff = jnp.asarray(0.0, dtype=jnp.float64)
     spec_reduced_chi2 = jnp.asarray(jnp.nan, dtype=jnp.float64)
-    spec_chi2_ref = jnp.asarray(jnp.nan, dtype=jnp.float64)
-    spec_n_ref = jnp.asarray(0.0, dtype=jnp.float64)
-    spec_reduced_chi2_ref = jnp.asarray(jnp.nan, dtype=jnp.float64)
     spectral_line_photometry = jnp.zeros_like(pred_fluxes)
     spectral_feii_photometry = jnp.zeros_like(pred_fluxes)
     spectral_extrapolated_feii_photometry = jnp.zeros_like(pred_fluxes)
@@ -1783,25 +1779,19 @@ def evaluate_photometric_state(
             spec_errors,
             spec_mask,
         )
-        numpyro.deterministic("spectrum_sigma_tot", jnp.sqrt(spec_errors**2 + spec_jitter_variance))
-        spec_logl = spectroscopic_loglike(
+        spec_logl, spec_fit = spectroscopic_loglike(
             spec_model_fluxes,
             spec_fluxes,
             spec_errors,
             spec_mask,
             spec_jitter_variance,
             cfg.likelihood.spectrum_student_t_df,
+            return_diagnostics=True,
         )
-        spec_ref = reference_spectroscopic_chi2(
-            spec_model_fluxes,
-            spec_fluxes,
-            spec_errors,
-            spec_mask,
-            cfg.likelihood.reference_spectrum_floor,
-        )
-        spec_chi2_ref = spec_ref["chi2"]
-        spec_n_ref = spec_ref["n_eff"]
-        spec_reduced_chi2_ref = spec_ref["reduced_chi2"]
+        numpyro.deterministic("spectrum_sigma_tot", spec_fit["sigma_total"])
+        spec_chi2 = spec_fit["chi2"]
+        spec_n_eff = spec_fit["n_eff"]
+        spec_reduced_chi2 = spec_fit["reduced_chi2"]
         if add_likelihood:
             numpyro.factor("spectroscopy_loglike_factor", spec_logl)
     else:
@@ -1813,7 +1803,7 @@ def evaluate_photometric_state(
         or cfg.likelihood.variability_uncertainty
         or cfg.likelihood.fit_agn_systematics_width
         or cfg.likelihood.agn_systematics_width > 0.0
-        or cfg.likelihood.reference_agn_floor > 0.0
+        or bool(cfg.likelihood.photometry_band_agn_width)
     )
     need_trans_fluxes = include_components or cfg.likelihood.attenuation_model_uncertainty
     # Component SEDs and fluxes for plotting and predictive products.
@@ -2109,58 +2099,28 @@ def evaluate_photometric_state(
         s_sdss=s_sdss,
     )
     if has_sdss or getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):
-        # Per-band scale terms actually used (recorded only with the per-band options, so default output is unchanged).
-        for key in ("sigma_total", "sigma_total_flux_width", "sigma_agn_template", "sigma_variability"):
+        for key in ("sigma_total_flux_width", "sigma_agn_template", "sigma_variability"):
             numpyro.deterministic(f"photometry_{key}", sed_chi2_diagnostics[key])
-    # Reference (fixed-definition) photometric chi-square: the same variance
-    # model with the fitted systematic and AGN-mismatch widths replaced by
-    # fixed reference floors; diagnostics only.
-    # SDSS ugriz uses the same fitted s_sdss in both evaluations.
-    _, sed_ref = photometric_loglike(
-        pred_fluxes=pred_fluxes,
-        obs_fluxes=obs_fluxes,
-        obs_errors=obs_errors,
-        upper_limits=upper_limits,
-        data_mask=data_mask,
-        systematics_width=jnp.asarray(float(cfg.likelihood.reference_photometry_floor), dtype=jnp.float64),
-        agn_systematics_width=jnp.asarray(
-            float(cfg.likelihood.reference_agn_floor) if fit_agn else 0.0, dtype=jnp.float64
-        ),
-        likelihood_family=cfg.likelihood.likelihood_family,
-        student_t_df=cfg.likelihood.student_t_df,
-        agn_component=agn_fluxes,
-        variability_component=variability_component,
-        agn_bol_lum_w=agn_bol_luminosity,
-        agn_nev=cfg.likelihood.agn_nev,
-        variability_uncertainty=cfg.likelihood.variability_uncertainty,
-        attenuation_model_uncertainty=cfg.likelihood.attenuation_model_uncertainty,
-        transmitted_fraction=trans_fluxes,
-        lyman_break_uncertainty=cfg.likelihood.lyman_break_uncertainty,
-        filter_wavelength=filter_wavelength,
-        redshift=redshift,
-        nebular_line_component=local_nebular_line_fluxes,
-        local_nebular_line_uncertainty_dex=cfg.likelihood.local_nebular_line_uncertainty_dex,
-        filter_names=filter_names,
-        s_sdss=s_sdss,
-        return_diagnostics=True,
+    numpyro.deterministic("photometry_sigma_total", sed_chi2_diagnostics["sigma_total"])
+    sed_chi2 = sed_chi2_diagnostics["chi2"]
+    sed_n_eff = sed_chi2_diagnostics["n_eff"]
+    sed_reduced_chi2 = sed_chi2_diagnostics["reduced_chi2"]
+    joint_n_eff = sed_n_eff + spec_n_eff
+    joint_chi2_sum = jnp.where(sed_n_eff > 0.0, sed_chi2, 0.0) + jnp.where(
+        spec_n_eff > 0.0,
+        spec_chi2,
+        0.0,
     )
-    sed_chi2_ref = sed_ref["chi2"]
-    sed_reduced_chi2_ref = sed_ref["reduced_chi2"]
-    sed_n_ref = sed_ref["n_eff"]
-    joint_n_ref = sed_n_ref + spec_n_ref
-    joint_chi2_ref_sum = jnp.where(sed_n_ref > 0.0, sed_chi2_ref, 0.0) + jnp.where(
-        spec_n_ref > 0.0, spec_chi2_ref, 0.0
-    )
-    joint_chi2_ref = jnp.where(joint_n_ref > 0.0, joint_chi2_ref_sum, jnp.asarray(jnp.nan, dtype=jnp.float64))
-    joint_reduced_chi2_ref = jnp.where(
-        joint_n_ref > 0.0,
-        joint_chi2_ref_sum / jnp.maximum(joint_n_ref, 1.0e-30),
+    joint_chi2 = jnp.where(
+        joint_n_eff > 0.0,
+        joint_chi2_sum,
         jnp.asarray(jnp.nan, dtype=jnp.float64),
     )
-    # Keep the existing QVC _ref field names as aliases of the fixed diagnostics.
-    sed_chi2, sed_n_eff, sed_reduced_chi2 = sed_chi2_ref, sed_n_ref, sed_reduced_chi2_ref
-    spec_chi2, spec_n_eff, spec_reduced_chi2 = spec_chi2_ref, spec_n_ref, spec_reduced_chi2_ref
-    joint_chi2, joint_n_eff, joint_reduced_chi2 = joint_chi2_ref, joint_n_ref, joint_reduced_chi2_ref
+    joint_reduced_chi2 = jnp.where(
+        joint_n_eff > 0.0,
+        joint_chi2_sum / jnp.maximum(joint_n_eff, 1.0e-30),
+        jnp.asarray(jnp.nan, dtype=jnp.float64),
+    )
     # Likelihood factor and the recorded outputs.
     if add_likelihood:
         numpyro.factor("photometry_loglike", logl)
@@ -2201,14 +2161,6 @@ def evaluate_photometric_state(
     numpyro.deterministic("joint_chi2", joint_chi2)
     numpyro.deterministic("joint_n_eff", joint_n_eff)
     numpyro.deterministic("joint_reduced_chi2", joint_reduced_chi2)
-    numpyro.deterministic("sed_chi2_ref", sed_chi2_ref)
-    numpyro.deterministic("sed_reduced_chi2_ref", sed_reduced_chi2_ref)
-    numpyro.deterministic("spectroscopy_chi2_ref", spec_chi2_ref)
-    numpyro.deterministic("spectroscopy_n_ref", spec_n_ref)
-    numpyro.deterministic("spectroscopy_reduced_chi2_ref", spec_reduced_chi2_ref)
-    numpyro.deterministic("joint_chi2_ref", joint_chi2_ref)
-    numpyro.deterministic("joint_n_ref", joint_n_ref)
-    numpyro.deterministic("joint_reduced_chi2_ref", joint_reduced_chi2_ref)
     numpyro.deterministic("fracAGN_5100_fit", fracagn_5100)
     numpyro.deterministic("log_agn_amp_fit", log_agn_amp)
     numpyro.deterministic("log_disk_luminosity_fit", _safe_log10(l_agn_lambda_5100))
@@ -2361,14 +2313,6 @@ def evaluate_photometric_state(
         "joint_chi2": joint_chi2,
         "joint_n_eff": joint_n_eff,
         "joint_reduced_chi2": joint_reduced_chi2,
-        "sed_chi2_ref": sed_chi2_ref,
-        "sed_reduced_chi2_ref": sed_reduced_chi2_ref,
-        "spectroscopy_chi2_ref": spec_chi2_ref,
-        "spectroscopy_n_ref": spec_n_ref,
-        "spectroscopy_reduced_chi2_ref": spec_reduced_chi2_ref,
-        "joint_chi2_ref": joint_chi2_ref,
-        "joint_n_ref": joint_n_ref,
-        "joint_reduced_chi2_ref": joint_reduced_chi2_ref,
     }
     if include_components:
         state.update(
