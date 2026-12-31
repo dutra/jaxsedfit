@@ -9,6 +9,9 @@ import numpyro.distributions as dist
 from .agn_variability import _agn_variability_nev
 
 
+SDSS_MEAN_FILTERS = frozenset(f"{band}_sdss" for band in "ugriz")
+
+
 def _chi2_upper_limit(obs_fluxes, model_fluxes, total_variance):
     """Return the one-sided chi-square contribution for upper limits.
 
@@ -45,6 +48,8 @@ def _photometry_variance_terms(
     band_floor_width,
     band_floor_replaces_variability,
     band_agn_width,
+    filter_names=(),
+    s_sdss=None,
 ):
     """Return variance, effective widths and variability variance in filter order."""
     obs_variance = obs_errors**2
@@ -63,6 +68,17 @@ def _photometry_variance_terms(
     if band_agn_width is not None:
         band_agn_width = jnp.asarray(band_agn_width, dtype=jnp.float64)
         agn_width = jnp.where(jnp.isfinite(band_agn_width), band_agn_width, agn_systematics_width)
+    if len(filter_names):
+        if len(filter_names) != pred_fluxes.shape[-1]:
+            raise ValueError("filter_names must match the photometric band count")
+        sdss_bands = [name in SDSS_MEAN_FILTERS for name in filter_names]
+        if any(sdss_bands):
+            if s_sdss is None:
+                raise ValueError("s_sdss is required for SDSS mean photometry")
+            mean = jnp.asarray(sdss_bands)
+            total_width = jnp.where(mean, s_sdss, total_width)
+            agn_width = jnp.where(mean, 0.0, agn_width)
+            var_variance = jnp.where(mean, 0.0, var_variance)
     sys_variance = (total_width * pred_fluxes) ** 2 + (agn_width * agn_component) ** 2
     if nebular_line_component is not None:
         nebular_line_component = jnp.nan_to_num(nebular_line_component, nan=0.0, posinf=1.0e30, neginf=-1.0e30)
@@ -109,6 +125,8 @@ def photometric_loglike(
     band_floor_width=None,
     band_floor_replaces_variability=False,
     band_agn_width=None,
+    filter_names=(),
+    s_sdss=None,
 ):
     """Evaluate the broadband photometric log-likelihood for one model state.
 
@@ -171,6 +189,12 @@ def photometric_loglike(
     band_agn_width : array-like, optional
         Fixed AGN-template width per band, NaN where unused, shape (n_filters,). A finite value replaces
         ``agn_systematics_width`` in that band.
+    filter_names : sequence of str
+        Ordered identifiers of photometric bands.
+    s_sdss : float or jax.Array, optional
+        Shared fitted fractional total-flux width for the SDSS mean-flux bands.
+        Required when those identifiers are present, superseding other widths
+        and the variability variance for those bands.
     """
     pred_fluxes = jnp.asarray(pred_fluxes, dtype=jnp.float64)
     obs_fluxes = jnp.asarray(obs_fluxes, dtype=jnp.float64)
@@ -223,6 +247,8 @@ def photometric_loglike(
         band_floor_width=band_floor_width,
         band_floor_replaces_variability=band_floor_replaces_variability,
         band_agn_width=band_agn_width,
+        filter_names=filter_names,
+        s_sdss=s_sdss,
     )
     variance_valid = jnp.isfinite(raw_total_variance) & (raw_total_variance > 0.0)
     total_variance = jnp.nan_to_num(raw_total_variance, nan=1.0e30, posinf=1.0e30, neginf=1.0e30)

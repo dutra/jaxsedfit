@@ -93,6 +93,7 @@ from .joint_spectrum import (
     _spectrum_continuum_log_pivot,
 )
 from .likelihood import (
+    SDSS_MEAN_FILTERS,
     _sample_spectral_jitter_variance,
     photometric_loglike,
     reference_spectroscopic_chi2,
@@ -1114,7 +1115,7 @@ def evaluate_photometric_state(
         log_host_capture_scale_arcsec = _sample_prior(
             prior_config,
             "log_host_capture_scale_arcsec",
-            dist.Normal(np.log(3.0), 1.0),
+            dist.Normal(np.log(0.75), 0.5),
         )
         host_capture_slope = jnp.asarray(2.0, dtype=jnp.float64)
         phot_capture_raw = _host_capture_fraction(
@@ -1166,7 +1167,7 @@ def evaluate_photometric_state(
         spec_scale_valid = jnp.isfinite(spec_spatial_scale_arcsec) & (spec_spatial_scale_arcsec > 0.0)
         spec_host_capture_fraction_by_spectrum = jnp.where(spec_scale_valid, spec_capture_raw, 1.0)
     else:
-        log_host_capture_scale_arcsec = jnp.asarray(np.log(3.0), dtype=jnp.float64)
+        log_host_capture_scale_arcsec = jnp.asarray(np.log(0.75), dtype=jnp.float64)
         host_capture_slope = jnp.asarray(2.0, dtype=jnp.float64)
         host_capture_fraction = jnp.ones_like(pred_fluxes_raw)
         spec_host_capture_fraction_by_spectrum = jnp.ones_like(spec_spatial_scale_arcsec)
@@ -2075,6 +2076,9 @@ def evaluate_photometric_state(
     else:
         variability_component = agn_fluxes
     numpyro.deterministic("variability_component_fluxes", variability_component)
+    filter_names = cfg.photometry.filter_names if cfg.photometry is not None else ()
+    has_sdss = any(name in SDSS_MEAN_FILTERS for name in filter_names)
+    s_sdss = numpyro.sample("s_sdss", dist.TruncatedNormal(0.05, 0.02, low=0.0)) if has_sdss else None
     logl, sed_chi2_diagnostics = photometric_loglike(
         pred_fluxes=pred_fluxes,
         obs_fluxes=obs_fluxes,
@@ -2101,21 +2105,17 @@ def evaluate_photometric_state(
         band_floor_width=_photometry_band_values(cfg, "photometry_band_floor"),
         band_floor_replaces_variability=bool(getattr(cfg.likelihood, "photometry_band_floor_replaces_variability", False)),
         band_agn_width=_photometry_band_values(cfg, "photometry_band_agn_width"),
+        filter_names=filter_names,
+        s_sdss=s_sdss,
     )
-    if getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):
+    if has_sdss or getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):
         # Per-band scale terms actually used (recorded only with the per-band options, so default output is unchanged).
         for key in ("sigma_total", "sigma_total_flux_width", "sigma_agn_template", "sigma_variability"):
             numpyro.deterministic(f"photometry_{key}", sed_chi2_diagnostics[key])
     # Reference (fixed-definition) photometric chi-square: the same variance
     # model with the fitted systematic and AGN-mismatch widths replaced by
     # fixed reference floors; diagnostics only.
-    # SDSS ugriz uses one fixed 5% floor for the reference statistic.
-    # Other instruments retain the global reference terms, independent
-    # of any noise parameters learned by the fit.
-    sdss_ref = jnp.asarray(
-        [name in {"u_sdss", "g_sdss", "r_sdss", "i_sdss", "z_sdss"}
-         for name in cfg.photometry.filter_names], dtype=bool
-    ) if cfg.photometry is not None else jnp.zeros_like(pred_fluxes, dtype=bool)
+    # SDSS ugriz uses the same fitted s_sdss in both evaluations.
     _, sed_ref = photometric_loglike(
         pred_fluxes=pred_fluxes,
         obs_fluxes=obs_fluxes,
@@ -2140,9 +2140,8 @@ def evaluate_photometric_state(
         redshift=redshift,
         nebular_line_component=local_nebular_line_fluxes,
         local_nebular_line_uncertainty_dex=cfg.likelihood.local_nebular_line_uncertainty_dex,
-        band_floor_width=jnp.where(sdss_ref, 0.05, jnp.nan),
-        band_floor_replaces_variability=True,
-        band_agn_width=jnp.where(sdss_ref, 0.0, jnp.nan),
+        filter_names=filter_names,
+        s_sdss=s_sdss,
         return_diagnostics=True,
     )
     sed_chi2_ref = sed_ref["chi2"]

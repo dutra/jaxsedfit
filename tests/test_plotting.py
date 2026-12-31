@@ -693,12 +693,12 @@ def test_sed_unsaved_scale_matches_per_band_likelihood(replace_variability):
         variability_uncertainty=True, attenuation_model_uncertainty=False,
         lyman_break_uncertainty=False, use_local_line_photometry=False,
         local_nebular_line_uncertainty_dex=0.3,
-        photometry_band_floor={"g_sdss": 0.05},
-        photometry_band_agn_width={"r_sdss": 0.12, "g_sdss": 0.0},
+        photometry_band_floor={"band_g": 0.05},
+        photometry_band_agn_width={"band_r": 0.12, "band_g": 0.0},
         photometry_band_floor_replaces_variability=replace_variability,
     )
     fitter = ns(
-        config=ns(likelihood=cfg, photometry=ns(errors=errors, filter_names=["W1", "g_sdss", "r_sdss"])),
+        config=ns(likelihood=cfg, photometry=ns(errors=errors, filter_names=["W1", "band_g", "band_r"])),
         context=ns(filters=[ns(effective_wavelength=w) for w in wave], errors=errors),
     )
     pred = {

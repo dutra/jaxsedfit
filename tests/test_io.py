@@ -429,3 +429,35 @@ def test_archive_without_disk_settings_keeps_physical_width_and_host_screen(monk
     assert restored.galaxy.psf_host_response == "circular"
     assert restored.prior_config.agn.pl_bend_width is not None
     assert restored.prior_config.agn.log_pl_bend_width is None
+
+
+def test_old_sdss_posterior_without_width_preserves_stored_predictions(monkeypatch, tmp_path):
+    monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.03))
+    cfg = _minimal_config()
+    cfg.photometry.filter_names[0] = cfg.filters.curves[0].name = "g_sdss"
+    fitter = JAXSEDFit(cfg)
+    fitter.samples = {"log_stellar_mass": np.array([10.0, 10.2])}
+    saved_path = fitter.save(tmp_path)
+    stored = np.array([[1.1], [1.2]])
+    with h5py.File(saved_path, "a") as h5f:
+        h5f.create_group("predictive").create_dataset("pred_fluxes", data=stored)
+    loaded = JAXSEDFit.load(saved_path)
+    assert "s_sdss" not in loaded.samples
+    np.testing.assert_array_equal(loaded.predict()["pred_fluxes"], stored)
+    with pytest.raises(ValueError, match="posterior lacks the SDSS photometric width"):
+        loaded.predict(max_draws=1)
+
+
+def test_load_old_explicit_sdss_width(monkeypatch, tmp_path):
+    monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.03))
+    cfg = _minimal_config()
+    cfg.photometry.filter_names[0] = cfg.filters.curves[0].name = "g_sdss"
+    cfg.likelihood.photometry_band_floor = {"g_sdss": 0.05}
+    cfg.likelihood.photometry_band_agn_width = {"g_sdss": 0.0}
+    cfg.likelihood.photometry_band_floor_replaces_variability = True
+    fitter = JAXSEDFit(cfg)
+    fitter.samples = {"log_stellar_mass": np.array([10.0, 10.2])}
+    saved_path = fitter.save(tmp_path)
+    with pytest.warns(UserWarning, match="archived fixed SDSS width"):
+        loaded = JAXSEDFit.load(saved_path)
+    np.testing.assert_array_equal(loaded.samples["s_sdss"], [0.05, 0.05])

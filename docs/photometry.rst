@@ -96,7 +96,7 @@ half the extended light is captured:
 
 This is a logistic function of :math:`\ln r_b` with a fixed slope of 2. The prior on
 :math:`r_{\rm host}` is :math:`\ln (r_{\rm host}/{\rm arcsec}) \sim
-\mathcal{N}(\ln 3, 1)`; it is the output ``log_host_capture_scale_arcsec``. Each
+\mathcal{N}(\ln 0.75, 0.5^2)`; it is the output ``log_host_capture_scale_arcsec``. Each
 measurement's radius comes from its metadata and ``photometry_method``:
 
 * with ``aperture_diameter_arcsec``, :math:`r_b` is half the diameter;

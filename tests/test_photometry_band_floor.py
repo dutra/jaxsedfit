@@ -70,8 +70,18 @@ def test_sdss_mean_photometry_defaults():
     from jaxsedfit.config import LikelihoodConfig
 
     cfg = LikelihoodConfig()
-    assert cfg.photometry_band_floor == {f"{b}_sdss": 0.05 for b in "ugriz"}
-    assert cfg.photometry_band_agn_width == {f"{b}_sdss": 0.0 for b in "ugriz"}
-    assert cfg.photometry_band_floor_replaces_variability
-    cfg.photometry_band_floor.clear()
-    assert len(LikelihoodConfig().photometry_band_floor) == 5
+    assert not cfg.photometry_band_floor
+    assert not cfg.photometry_band_agn_width
+    cfg.photometry_band_floor["other"] = 0.05
+    assert not LikelihoodConfig().photometry_band_floor
+
+
+def test_fitted_sdss_overrides_generic_per_band_widths():
+    names = ("g_sdss", "r_sdss", "other")
+    for width in (0.03, 0.05, 0.07):
+        actual = _chi2(filter_names=names, s_sdss=width,
+                       band_floor_width=np.array([0.9, 0.9, 0.12]),
+                       band_agn_width=np.array([0.8, 0.8, 0.02]))
+        expected = _expected(np.array([width, width, 0.12]),
+                             np.array([0., 0., 0.02]), np.array([False, False, True]))
+        np.testing.assert_allclose(actual, expected)
