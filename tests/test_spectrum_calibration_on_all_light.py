@@ -13,6 +13,7 @@ from jaxsedfit.config import AGNConfig
 from jaxsedfit.context.build import build_model_context
 from jaxsedfit.model.sed import grahsp_photometric_model
 from jaxsedfit.spectral.components import SpectralComponentConfig, evaluate_joint_spectral_components
+from jaxsedfit.spectral.defaults import build_default_bal_components
 from test_spectral_speedups import _joint_config, fake_ssp  # noqa: F401
 
 jax.config.update("jax_enable_x64", True)
@@ -81,3 +82,26 @@ def test_joint_model_on_leaves_the_photometry_unchanged(fake_ssp):
     off = _trace_joint(_tilt_config(spectrum_calibration_on_all_light=False), _latent(default))
     for name in ("pred_fluxes", "spec_continuum_model_fluxes", "spec_disk_model_fluxes", "spec_host_model_fluxes"):
         np.testing.assert_array_equal(np.asarray(off[name]["value"]), np.asarray(default[name]["value"]), err_msg=name)
+
+
+def test_bal_joint_spectrum_tilts_once_at_nonunit_scale(fake_ssp):
+    cfg = _joint_config(redshift=2.5)
+    cfg.agn.custom_components = build_default_bal_components(np.ones(3))
+    cfg.likelihood.fit_spectrum_scale = True
+    tilted = _trace_joint(cfg, {
+        **TILT,
+        "log_spectrum_scale": np.log(1.7),
+        "spectral_custom_bal_tau_peak": 2.0,
+        "spectral_custom_bal_covering": 0.6,
+    })
+    flat = _trace_joint(cfg, {**_latent(tilted), "spectral_continuum_tilt": 0.0})
+    wave = np.asarray(cfg.spectroscopy.wave_obs)
+    calibration = (wave / np.median(wave)) ** TILT["spectral_continuum_tilt"]
+    np.testing.assert_allclose(tilted["spectrum_scale_fit"]["value"], 1.7)
+    assert np.min(tilted["spectral_bal_transmission"]["value"]) < 0.6
+    np.testing.assert_allclose(
+        tilted["pred_spectrum_fluxes"]["value"],
+        calibration * flat["pred_spectrum_fluxes"]["value"],
+        rtol=1e-12,
+    )
+    np.testing.assert_array_equal(flat["pred_fluxes"]["value"], tilted["pred_fluxes"]["value"])
