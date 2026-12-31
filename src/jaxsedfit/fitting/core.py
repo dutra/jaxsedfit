@@ -41,9 +41,8 @@ from numpyro.infer.reparam import Reparam
 from numpyro.diagnostics import print_summary as print_diagnostics_summary
 
 from .approximate import _draw_from_hessian, gaussian_vi, latent_sites, linearized_values, site_transforms
-from ..config import FitConfig, fit_config_from_mapping, serialize_config
+from ..config import SDSS_FILTERS, FitConfig, fit_config_from_mapping, serialize_config
 from .inference import nuts_metric_diagnostics, nuts_transition_diagnostics
-from ..model.likelihood import SDSS_MEAN_FILTERS
 from ..model.sed import grahsp_photometric_model
 from ..context.build import ModelContext, build_model_context
 from .results import FitResult, _FitState, median_mapping
@@ -960,8 +959,8 @@ class JAXSEDFit:
         executable and bound peak memory to one model evaluation plus the
         returned host arrays.
         """
-        filter_names = getattr(getattr(self.config, "photometry", None), "filter_names", ())
-        if any(name in SDSS_MEAN_FILTERS for name in filter_names) and "s_sdss" not in samples:
+        photometry = getattr(self.config, "photometry", None)
+        if photometry is not None and any(photometry.sdss_mean_mask) and "s_sdss" not in samples:
             raise ValueError(
                 "The posterior lacks the SDSS photometric width s_sdss. "
                 "Use saved predictive products or regenerate with the original fitted model."
@@ -2937,7 +2936,8 @@ class JAXSEDFit:
             # Invalidate them and regenerate predictions from the original draws.
             noise = config.get("likelihood", {})
             retired = ("reference_spectrum_floor", "reference_photometry_floor", "reference_agn_floor")
-            if any(key in noise for key in retired):
+            fixed_diagnostics = any(key in noise for key in retired)
+            if fixed_diagnostics:
                 for key in retired:
                     noise.pop(key, None)
                 payload["predictive"] = None
@@ -2951,6 +2951,28 @@ class JAXSEDFit:
             likelihood.setdefault("photometry_band_floor", {})
             likelihood.setdefault("photometry_band_agn_width", {})
             likelihood.setdefault("photometry_band_floor_replaces_variability", False)
+            # Prior archives with a fitted SDSS width used it for every SDSS row.
+            photometry = config.get("photometry")
+            if photometry and "time_averaged" not in photometry:
+                names = photometry["filter_names"]
+                sdss = SDSS_FILTERS.intersection(names)
+                samples = payload.get("samples") or {}
+                floors = likelihood.get("photometry_band_floor") or {}
+                agn_widths = likelihood.get("photometry_band_agn_width") or {}
+                if sdss and samples and "s_sdss" not in samples and (
+                    likelihood.get("photometry_band_floor_replaces_variability") is True
+                    and all(floors.get(band) == 0.05 and agn_widths.get(band) == 0.0 for band in sdss)
+                ):
+                    samples["s_sdss"] = np.full(cls._prediction_draw_count(samples), 0.05)
+                    if payload.get("predictive") is not None:
+                        payload["predictive"].setdefault("s_sdss", samples["s_sdss"])
+                    warnings.warn(
+                        "Restoring the archived fixed SDSS width of 0.05 from saved fit settings; "
+                        "this width was not fitted in that posterior.",
+                        UserWarning, stacklevel=2,
+                    )
+                if fixed_diagnostics or "s_sdss" in samples:
+                    photometry["time_averaged"] = [name in sdss for name in names]
             # Preserve the agn model in bundles saved before these defaults.
             agn = config.setdefault("agn", {})
             agn.setdefault("spectrum_calibration_on_all_light", False)
@@ -2973,29 +2995,6 @@ class JAXSEDFit:
                     priors.pl_bend_width = dist.TruncatedNormal(5.05, 4.95, low=0.1, high=10.0)
         fitter = cls(config)
         samples = payload.get("samples")
-        sdss_bands = SDSS_MEAN_FILTERS.intersection(
-            config.photometry.filter_names if config.photometry is not None else ()
-        )
-        # Only recover an old known fixed floor if all three saved settings
-        # explicitly identify the previous variance model. Other archives may
-        # use entirely different SDSS noise definitions.
-        if sdss_bands and samples and "s_sdss" not in samples:
-            raw_config = payload["config"]
-            old_likelihood = raw_config.get("likelihood", {}) if isinstance(raw_config, Mapping) else {}
-            floors = old_likelihood.get("photometry_band_floor") or {}
-            agn_widths = old_likelihood.get("photometry_band_agn_width") or {}
-            if (
-                old_likelihood.get("photometry_band_floor_replaces_variability") is True
-                and all(floors.get(band) == 0.05 and agn_widths.get(band) == 0.0 for band in sdss_bands)
-            ):
-                samples["s_sdss"] = np.full(cls._prediction_draw_count(samples), 0.05)
-                if payload.get("predictive") is not None:
-                    payload["predictive"].setdefault("s_sdss", samples["s_sdss"])
-                warnings.warn(
-                    "Restoring the archived fixed SDSS width of 0.05 from saved fit settings; "
-                    "this width was not fitted in that posterior.",
-                    UserWarning, stacklevel=2,
-                )
         fitter.samples = None if samples is None else {k: np.asarray(v) for k, v in samples.items()}
         predictive = payload.get("predictive")
         fitter.predictive = None if predictive is None else {k: np.asarray(v) for k, v in predictive.items()}

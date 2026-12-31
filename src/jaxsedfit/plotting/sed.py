@@ -581,7 +581,7 @@ def _median_effective_variance(fitter, pred: dict[str, Any]) -> np.ndarray:
         band_floor_width=_photometry_band_values(config, "photometry_band_floor"),
         band_floor_replaces_variability=getattr(cfg, "photometry_band_floor_replaces_variability", False),
         band_agn_width=_photometry_band_values(config, "photometry_band_agn_width"),
-        filter_names=getattr(config.photometry, "filter_names", ()),
+        sdss_mean_mask=config.photometry.sdss_mean_mask,
         s_sdss=scalar("s_sdss", 0.0) if "s_sdss" in pred else None,
     )
     return np.asarray(variance, dtype=float)

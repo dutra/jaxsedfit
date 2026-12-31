@@ -7,6 +7,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 import numpy as np
 import pytest
 
+from jaxsedfit.config import PhotometryData
 from jaxsedfit.plotting.sed import (
     PLOT_COLORS,
     _COMPONENT_STYLE,
@@ -345,7 +346,7 @@ def test_median_effective_variance_matches_nebular_and_lyman_terms():
     fitter = types.SimpleNamespace(
         config=types.SimpleNamespace(
             likelihood=likelihood,
-            photometry=types.SimpleNamespace(errors=[0.1, 0.1], fluxes=[1.0, 1.0]),
+            photometry=PhotometryData(["A", "B"], [1.0, 1.0], [0.1, 0.1]),
         ),
         context=types.SimpleNamespace(
             filters=filters,
@@ -660,7 +661,7 @@ def test_sed_unsaved_scale_matches_per_band_likelihood(replace_variability):
         photometry_band_floor_replaces_variability=replace_variability,
     )
     fitter = ns(
-        config=ns(likelihood=cfg, photometry=ns(errors=errors, filter_names=["W1", "band_g", "band_r"])),
+        config=ns(likelihood=cfg, photometry=PhotometryData(["W1", "band_g", "band_r"], flux, errors)),
         context=ns(filters=[ns(effective_wavelength=w) for w in wave], errors=errors),
     )
     pred = {
@@ -753,3 +754,21 @@ def test_residual_zoom_retains_clipped_measurements_in_statistic():
         assert ax.texts[0].get_text() == r"$\chi^2/N = 100.40$"
     finally:
         plt.close(fig)
+
+
+def test_sdss_mixed_reconstructed_scale_uses_same_rows_as_fit():
+    from jaxsedfit.config import LikelihoodConfig
+
+    config = types.SimpleNamespace(
+        photometry=PhotometryData(["g_sdss", "g_sdss"], [1., 1.], [0.1, 0.1], time_averaged=[True, False]),
+        likelihood=LikelihoodConfig(variability_uncertainty=False, attenuation_model_uncertainty=False,
+                                    lyman_break_uncertainty=False),
+    )
+    fitter = types.SimpleNamespace(
+        config=config,
+        context=types.SimpleNamespace(filters=[types.SimpleNamespace(effective_wavelength=4800.)] * 2),
+    )
+    pred = {"pred_fluxes": np.ones((1, 2)), "s_sdss": np.array([0.03]), "systematics_width": np.array([0.2])}
+    np.testing.assert_allclose(_median_effective_variance(fitter, pred), 0.1**2 + np.square([0.03, 0.2]))
+    pred["photometry_sigma_total"] = np.array([[0.25, 0.3]])
+    np.testing.assert_allclose(_median_effective_variance(fitter, pred), np.square([0.25, 0.3]))

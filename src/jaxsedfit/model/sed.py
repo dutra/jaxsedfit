@@ -93,7 +93,6 @@ from .joint_spectrum import (
     _spectrum_continuum_log_pivot,
 )
 from .likelihood import (
-    SDSS_MEAN_FILTERS,
     _sample_spectral_jitter_variance,
     photometric_loglike,
     spectroscopic_loglike,
@@ -2066,8 +2065,8 @@ def evaluate_photometric_state(
     else:
         variability_component = agn_fluxes
     numpyro.deterministic("variability_component_fluxes", variability_component)
-    filter_names = cfg.photometry.filter_names if cfg.photometry is not None else ()
-    has_sdss = any(name in SDSS_MEAN_FILTERS for name in filter_names)
+    sdss_mean_mask = cfg.photometry.sdss_mean_mask if cfg.photometry is not None else ()
+    has_sdss = any(sdss_mean_mask)
     s_sdss = numpyro.sample("s_sdss", dist.TruncatedNormal(0.05, 0.02, low=0.0)) if has_sdss else None
     logl, sed_chi2_diagnostics = photometric_loglike(
         pred_fluxes=pred_fluxes,
@@ -2095,7 +2094,7 @@ def evaluate_photometric_state(
         band_floor_width=_photometry_band_values(cfg, "photometry_band_floor"),
         band_floor_replaces_variability=bool(getattr(cfg.likelihood, "photometry_band_floor_replaces_variability", False)),
         band_agn_width=_photometry_band_values(cfg, "photometry_band_agn_width"),
-        filter_names=filter_names,
+        sdss_mean_mask=sdss_mean_mask,
         s_sdss=s_sdss,
     )
     if has_sdss or getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):

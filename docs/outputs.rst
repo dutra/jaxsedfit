@@ -325,10 +325,10 @@ Aperture, calibration, and likelihood outputs
      - Extra photometric uncertainty scales; log_systematics_width and log_agn_systematics_width use ln. The AGN term scales with the variable AGN contribution.
    * - ``s_sdss``
      - fraction
-     - Shared fitted total-flux fractional uncertainty for SDSS mean photometry, with a positive truncated Normal prior centered on 0.05 (scale 0.02).
+     - Shared fitted total-flux fractional uncertainty for SDSS measurements marked ``time_averaged=True``, with a positive truncated Normal prior centered on 0.05 (scale 0.02).
    * - ``photometry_sigma_total``
      - mJy
-     - Effective fitted photometric standard deviations used in the residual plot, recorded for SDSS photometry and optional per-band noise settings.
+     - Effective fitted photometric standard deviations used by the likelihood and residual plot.
    * - ``spectroscopy_loglike``
      - log probability
      - Spectroscopic log-likelihood contribution.

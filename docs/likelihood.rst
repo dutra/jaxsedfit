@@ -160,11 +160,13 @@ catalog points than a Gaussian. Upper limits (``is_upper_limit``) use a one-side
 likelihood. With the host-capture model, the data are compared with the
 aperture-captured model flux (see :doc:`photometry`).
 
-For SDSS mean photometry (``u_sdss`` through ``z_sdss``), a shared fractional
+When an SDSS flux (``u_sdss`` through ``z_sdss``) is marked
+``time_averaged=True``, a shared fractional
 width ``s_sdss`` multiplies the total model flux and is fitted with a Normal
 prior of mean 0.05 and standard deviation 0.02 truncated below at zero.
 The catalog error is added in quadrature. The SDSS width supersedes other
-systematic, AGN mismatch and epoch-variability terms in these bands. The
+systematic, AGN mismatch and epoch-variability terms for these measurements. Single-epoch or unmarked SDSS
+measurements keep the ordinary variance terms. The
 normalized likelihood and the plotted effective error use the fitted width.
 
 The variance terms in `Full likelihood`_:
