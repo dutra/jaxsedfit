@@ -649,28 +649,67 @@ def plot_spectrum(fitter, **kwargs):
     """
     return fitter.plot_fig(**kwargs)
 
-def _scale_spectrum_panel(ax, wave, flux, photometry_max=0.0):
-    """Keep narrow peaks from setting the scale of the entire spectrum."""
-    wave = np.asarray(wave, dtype=float)
-    flux = np.asarray(flux, dtype=float)
+def _scale_spectrum_panel(ax, wave, flux, model, photometry, ylims):
+    """Frame the measured spectrum without letting a broadband point set the limits."""
+    wave, flux, model = (np.asarray(a, dtype=float) for a in (wave, flux, model))
     valid = np.isfinite(wave) & np.isfinite(flux)
     if not valid.any():
         return
-    lo, hi = np.percentile(flux[valid], [1, 99])
-    if hi <= 0:
-        return  # Keep Matplotlib autoscaling for nonpositive spectra.
-    top = 1.1 * max(hi, photometry_max)
-    ax.set_ylim(min(-0.045 * top, 1.1 * lo), top)
+    x = wave[valid]
+    pad = 0.01 * np.ptp(x)
+    if pad > 0:
+        ax.set_xlim(x.min() - pad, x.max() + pad)
+    if ylims is not None:
+        ax.set_ylim(*ylims)
+        return
 
-    # Mark the maximum of each off-scale region without changing the data.
-    above = np.flatnonzero(valid & (flux > top))
-    if above.size:
-        groups = np.split(above, np.flatnonzero(np.diff(above) > 1) + 1)
-        peaks = [group[np.argmax(flux[group])] for group in groups]
-        ax.scatter(
-            wave[peaks], np.full(len(peaks), top), marker="^", s=50,
-            color=PLOT_COLORS["model"], clip_on=False, zorder=20,
-        )
+    values = np.concatenate([flux[valid], model[valid & np.isfinite(model)]])
+    lo, hi = np.percentile(values, [0.5, 99.5])
+    lo, hi = min(lo, 0.0), max(hi, 0.0)
+    span = hi - lo
+    if span <= 0:
+        return
+    bottom, top = lo - 0.10 * span, hi + 0.15 * span
+    ax.set_ylim(bottom, top)
+    # Mark a single extremum per contiguous excursion of the observed pixels.
+    for sign, edge, marker in ((1, top, "^"), (-1, bottom, "v")):
+        indices = np.flatnonzero(valid & (sign * (flux - edge) > 0))
+        if indices.size:
+            groups = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
+            peaks = [g[np.argmax(sign * flux[g])] for g in groups]
+            ax.scatter(wave[peaks], np.full(len(peaks), edge), marker=marker, s=30,
+                       color=PLOT_COLORS["data"], clip_on=False, zorder=10, label="_offscale_spectrum")
+
+    if photometry is None:
+        return
+    px, _, py, _ = photometry
+    px, py = np.asarray(px), np.asarray(py)
+    left, right = ax.get_xlim()
+    visible = (px >= left) & (px <= right) & np.isfinite(py)
+    label = "Off-scale PSF"
+    for outside, edge, marker in ((py > top, top - 0.04 * span, "^"),
+                                  (py < bottom, bottom + 0.04 * span, "v")):
+        mask = visible & outside
+        if mask.any():
+            ax.plot(px[mask], np.full(mask.sum(), edge), marker, color=PLOT_COLORS["model"],
+                    ms=7, mec="white", mew=0.65, zorder=11, label=label)
+            label = "_nolegend_"
+
+
+def _scale_residual_panel(ax, wave, residual):
+    """Zoom around zero and mark clipped residuals at their original wavelengths."""
+    wave, residual = np.asarray(wave), np.asarray(residual)
+    valid = np.isfinite(wave) & np.isfinite(residual)
+    if not valid.any():
+        return
+    limit = max(3.0, 3 * 1.4826 * np.median(np.abs(residual[valid])))
+    ax.set_ylim(-limit, limit)
+    for sign, marker in ((1, "^"), (-1, "v")):
+        outside = valid & (sign * residual > limit)
+        if outside.any():
+            ax.scatter(wave[outside], np.full(outside.sum(), sign * 0.90 * limit),
+                       color="#b0293f", marker=marker, s=16, linewidths=0,
+                       zorder=8, label="_offscale_residual")
 
 
 def plot_fig(fitter, save_fig_path=None, broad_fwhm=1200, plot_legend=True, ylims=None, plot_residual=True, show_title=True,
@@ -1010,20 +1049,7 @@ def plot_fig(fitter, save_fig_path=None, broad_fwhm=1200, plot_legend=True, ylim
                     )
                     drew_narrow_label = True
 
-    xmin, xmax = fitter.wave.min(), fitter.wave.max()
-    photometry_max = 0.0
-    if obs_phot_points is not None:
-        x, width, y, err = obs_phot_points
-        xmin = min(xmin, np.min(x - width))
-        xmax = max(xmax, np.max(x + width))
-        photometry_max = np.max(y + err)
-    if syn_phot_points is not None:
-        photometry_max = max(photometry_max, np.nanmax(syn_phot_points[2]))
-    ax.set_xlim(xmin, xmax)
-    if ylims is None:
-        _scale_spectrum_panel(ax, fitter.wave, fitter.flux, photometry_max)
-    else:
-        ax.set_ylim(ylims[0], ylims[1])
+    _scale_spectrum_panel(ax, fitter.wave, fitter.flux, total_model_plot, syn_phot_points, ylims)
 
     # Mark common broad-line AGN transitions on the spectrum panel.
     broad_line_markers = [
@@ -1067,11 +1093,7 @@ def plot_fig(fitter, save_fig_path=None, broad_fwhm=1200, plot_legend=True, ylim
             rasterized=True,
         )
         ax_resid.axhline(0.0, color='k', ls='--', lw=0.8, zorder=1)
-        r = resid[np.isfinite(resid)]
-        if r.size > 0:
-            rlim = np.nanpercentile(np.abs(r), 99)
-            if np.isfinite(rlim) and rlim > 0:
-                ax_resid.set_ylim(-1.15 * rlim, 1.15 * rlim)
+        _scale_residual_panel(ax_resid, fitter.wave, resid)
         _label_residual_chi2(ax_resid, resid)
         ax_resid.set_ylabel(_STANDARDIZED_RESIDUAL_LABEL, fontsize=20)
         style_axis(ax_resid)
