@@ -1750,7 +1750,11 @@ def test_spectrum_aperture_and_seeing_set_host_and_agn_capture(monkeypatch, cali
     host_table, agn_capture = spectral_aperture_capture_tables([3.0], [1.5], [calibration])
     from jaxsedfit.context.spectral_data import SPEC_CAPTURE_LOG_R_GRID
 
-    expected_host = np.interp(np.log(2.0), SPEC_CAPTURE_LOG_R_GRID, host_table[0])
+    from scipy.interpolate import CubicHermiteSpline
+
+    # Interior Catmull-Rom slopes are centered finite differences.
+    slopes = np.gradient(host_table[0], SPEC_CAPTURE_LOG_R_GRID)
+    expected_host = CubicHermiteSpline(SPEC_CAPTURE_LOG_R_GRID, host_table[0], slopes)(np.log(2.0))
     np.testing.assert_allclose(_site(tr, "spectrum_host_capture_fraction"), [expected_host], rtol=1e-8)
     np.testing.assert_allclose(_site(tr, "spec_host_model_fluxes"), expected_host * _site(base, "spec_host_model_fluxes"), rtol=1e-8)
     np.testing.assert_allclose(_site(tr, "spec_disk_model_fluxes"), agn_capture[0] * _site(base, "spec_disk_model_fluxes"), rtol=1e-8)
