@@ -124,6 +124,22 @@ The selected Hessian is reused for uncertainty propagation. Refinement can
 require several Hessian evaluations per start. Batched fits do not run this
 single-object refinement.
 
+For hot-dust fits, retries run only if the best certified solution has
+``sed_reduced_chi2`` above 5 (using the fitted photometric errors) or
+a sampled AGN systematic width above 0.5. Otherwise the usual four
+starts require no additional model evaluations. Two retries reset dust
+and systematic parameters from the same certified solution.
+
+Joint spectrum and photometry fits with positive, unmasked optical PSF
+detections (observed wavelengths 3000–10000 Å) then try up to four
+additional starts. Each reuses one of the first four initial points
+and scales a lightly reddened disk using the median observed-to-disk
+flux ratio. These ``photometry_retry`` records identify the original
+start in ``parent_start`` and the overrides in ``initial_values``.
+All parameters remain free under the same priors and likelihood.
+The lowest certified potential across all attempts wins, including
+the original solution. There are at most fourteen attempts.
+
 The approximation is accurate when the posterior is close to Gaussian around
 its peak, which is typical for well-measured quantities such as the stellar mass of
 a galaxy with good photometry. It is unreliable when:
