@@ -323,12 +323,18 @@ Aperture, calibration, and likelihood outputs
    * - ``systematics_width``, ``agn_systematics_width``
      - fraction
      - Extra photometric uncertainty scales; log_systematics_width and log_agn_systematics_width use ln. The AGN term scales with the variable AGN contribution.
+   * - ``s_sdss``
+     - fraction
+     - Shared fitted total-flux fractional uncertainty for SDSS mean photometry, with a positive truncated Normal prior centered on 0.05 (scale 0.02).
+   * - ``photometry_sigma_total``
+     - mJy
+     - Effective fitted photometric standard deviations used in the residual plot, recorded for SDSS photometry and optional per-band noise settings.
    * - ``spectroscopy_loglike``
      - log probability
      - Spectroscopic log-likelihood contribution.
    * - ``sed_chi2``, ``spectroscopy_chi2``, ``joint_chi2``
      - dimensionless
-     - Sum of squared residuals standardized with the fixed reference floors for photometry, spectra, and their sum. The QVC fields ending in ``_chi2_ref`` report these same values.
+     - Sum of squared residuals standardized with reference floors for photometry and spectra, using the fitted SDSS width in its bands, and their sum. The QVC fields ending in ``_chi2_ref`` report these same values.
    * - ``sed_n_eff``, ``spectroscopy_n_eff``, ``joint_n_eff``
      - effective count
      - Effective data counts used for each diagnostic.

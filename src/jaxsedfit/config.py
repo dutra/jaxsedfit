@@ -609,15 +609,15 @@ class AGNConfig:
 @dataclass
 class LikelihoodConfig:
     """Likelihood and extra model-mismatch configuration."""
-    # Photometric noise settings for SDSS mean fluxes, keyed by filter name (e.g. "g_sdss"):
+    # Optional fixed photometric noise terms keyed by filter name outside SDSS mean fluxes:
     # - photometry_band_floor: fixed total-flux width w; the band's (w * model flux)^2 replaces the sampled
     #   systematics_width term there. Unlisted bands keep the sampled width and its prior.
     # - photometry_band_floor_replaces_variability: in the photometry_band_floor bands, also leave out the AGN
     #   variability variance (for a floor that already holds the variability of the measured mean).
     # - photometry_band_agn_width: fixed AGN-template width in that band in place of the sampled agn_systematics_width.
-    photometry_band_floor: dict = field(default_factory=lambda: {f"{b}_sdss": 0.05 for b in "ugriz"})
+    photometry_band_floor: dict = field(default_factory=dict)
     photometry_band_floor_replaces_variability: bool = True
-    photometry_band_agn_width: dict = field(default_factory=lambda: {f"{b}_sdss": 0.0 for b in "ugriz"})
+    photometry_band_agn_width: dict = field(default_factory=dict)
     systematics_width: float = 0.10
     fit_systematics_width: bool = True
     systematics_width_prior_scale: float = 0.10
@@ -723,11 +723,9 @@ class LikelihoodConfig:
     # reference uses err**2 + (reference_spectrum_floor * |model|)**2; the
     # photometric reference uses the photometric likelihood's variance with
     # the systematic and AGN-mismatch widths fixed to the values below
-    # instead of their fitted values. SDSS ugriz uses a 5% total floor
-    # with zero AGN width and no extra variability variance.
-    # Being independent of any fitted noise
-    # parameter, these statistics keep one meaning across model versions and
-    # are suited to quality cuts.
+    # instead of their fitted values outside SDSS mean photometry. SDSS ugriz
+    # uses the shared fitted s_sdss floor with zero AGN width and no extra
+    # variability variance.
     reference_spectrum_floor: float = 0.08
     reference_photometry_floor: float = 0.10
     reference_agn_floor: float = 0.15

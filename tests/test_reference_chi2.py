@@ -404,8 +404,9 @@ def test_agn_floor_with_no_fitted_agn_noise(_fake_ssp):
     assert _v(tr, "sed_chi2") == pytest.approx(expected, rel=1e-10)
 
 
-def test_sdss_reference_floor_with_mixed_filters(_fake_ssp):
-    """Only SDSS gets the fixed 5% floor without AGN or variability scatter."""
+@pytest.mark.parametrize("width", [0.03, 0.07])
+def test_sdss_reference_floor_with_mixed_filters(_fake_ssp, width):
+    """Only SDSS gets the fitted width without AGN or variability scatter."""
     cfg = _agn_scale_cfg(fit_host=False)
     cfg.likelihood.variability_uncertainty = True
     # Keep the likelihood identical when renaming the synthetic filters.
@@ -423,11 +424,14 @@ def test_sdss_reference_floor_with_mixed_filters(_fake_ssp):
     for i, name in [(0, "g_sdss"), (2, "z_sdss")]:
         cfg.photometry.filter_names[i] = name
         cfg.filters.curves[i].name = name
-    tr = _trace(build_model_context(cfg), latents)
-    np.testing.assert_allclose(_trace_log_density(tr), _trace_log_density(control))
+    tr = _trace(build_model_context(cfg), {**latents, "s_sdss": np.asarray(width)})
+    assert "s_sdss" in tr and "s_sdss" not in control
+    assert not np.isclose(_trace_log_density(tr), _trace_log_density(control))
     np.testing.assert_allclose(_v(tr, "spectroscopy_chi2_ref"), _v(control, "spectroscopy_chi2_ref"))
+    sigma = np.asarray(tr["photometry_sigma_total"]["value"])
+    np.testing.assert_allclose(sigma[[0, 2]], probe[[0, 2]] * np.hypot(0.02, width))
     # The unnamed middle filter keeps its original nonzero contribution.
-    expected = other + 2 * 0.1**2 / (0.02**2 + 0.05**2)
+    expected = other + 2 * 0.1**2 / (0.02**2 + width**2)
     np.testing.assert_allclose(_v(tr, "sed_chi2_ref"), expected, rtol=1e-8)
     np.testing.assert_allclose(_v(tr, "sed_reduced_chi2"), expected / 3, rtol=1e-8)
     assert _v(tr, "sed_n_eff") == 3
