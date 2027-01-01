@@ -45,8 +45,8 @@ def _photometry_variance_terms(
     band_floor_width,
     band_floor_replaces_variability,
     band_agn_width,
-    sdss_mean_mask=(),
-    s_sdss=None,
+    time_averaged_mask=(),
+    s_mean=None,
 ):
     """Return variance, effective widths and variability variance in filter order."""
     obs_variance = obs_errors**2
@@ -65,13 +65,13 @@ def _photometry_variance_terms(
     if band_agn_width is not None:
         band_agn_width = jnp.asarray(band_agn_width, dtype=jnp.float64)
         agn_width = jnp.where(jnp.isfinite(band_agn_width), band_agn_width, agn_systematics_width)
-    if len(sdss_mean_mask) and len(sdss_mean_mask) != pred_fluxes.shape[-1]:
-        raise ValueError("sdss_mean_mask must match the photometric band count")
-    if any(sdss_mean_mask):
-        if s_sdss is None:
-            raise ValueError("s_sdss is required for SDSS mean photometry")
-        mean = jnp.asarray(sdss_mean_mask)
-        total_width = jnp.where(mean, s_sdss, total_width)
+    if len(time_averaged_mask) and len(time_averaged_mask) != pred_fluxes.shape[-1]:
+        raise ValueError("time_averaged_mask must match the photometric band count")
+    if any(time_averaged_mask):
+        if s_mean is None:
+            raise ValueError("s_mean is required for time-averaged photometry")
+        mean = jnp.asarray(time_averaged_mask)
+        total_width = jnp.where(mean, s_mean, total_width)
         agn_width = jnp.where(mean, 0.0, agn_width)
         var_variance = jnp.where(mean, 0.0, var_variance)
     sys_variance = (total_width * pred_fluxes) ** 2 + (agn_width * agn_component) ** 2
@@ -132,8 +132,8 @@ def photometric_loglike(
     band_floor_width=None,
     band_floor_replaces_variability=False,
     band_agn_width=None,
-    sdss_mean_mask=(),
-    s_sdss=None,
+    time_averaged_mask=(),
+    s_mean=None,
 ):
     """Evaluate the broadband photometric log-likelihood for one model state.
 
@@ -196,10 +196,10 @@ def photometric_loglike(
     band_agn_width : array-like, optional
         Fixed AGN-template width per band, NaN where unused, shape (n_filters,). A finite value replaces
         ``agn_systematics_width`` in that band.
-    sdss_mean_mask : sequence of bool
-        Static mask selecting SDSS time averages in photometry order.
-    s_sdss : float or jax.Array, optional
-        Shared fitted fractional total-flux width for the SDSS mean-flux bands.
+    time_averaged_mask : sequence of bool
+        Static mask selecting time averages in photometry order.
+    s_mean : float or jax.Array, optional
+        Shared fitted fractional total-flux width for time averages.
         Required for selected rows, superseding other widths
         and the variability variance for those bands.
     """
@@ -254,8 +254,8 @@ def photometric_loglike(
         band_floor_width=band_floor_width,
         band_floor_replaces_variability=band_floor_replaces_variability,
         band_agn_width=band_agn_width,
-        sdss_mean_mask=sdss_mean_mask,
-        s_sdss=s_sdss,
+        time_averaged_mask=time_averaged_mask,
+        s_mean=s_mean,
     )
     variance_valid = jnp.isfinite(raw_total_variance) & (raw_total_variance > 0.0)
     total_variance = jnp.nan_to_num(raw_total_variance, nan=1.0e30, posinf=1.0e30, neginf=1.0e30)

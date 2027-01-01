@@ -2065,9 +2065,9 @@ def evaluate_photometric_state(
     else:
         variability_component = agn_fluxes
     numpyro.deterministic("variability_component_fluxes", variability_component)
-    sdss_mean_mask = cfg.photometry.sdss_mean_mask if cfg.photometry is not None else ()
-    has_sdss = any(sdss_mean_mask)
-    s_sdss = numpyro.sample("s_sdss", dist.TruncatedNormal(0.05, 0.02, low=0.0)) if has_sdss else None
+    time_averaged_mask = cfg.photometry.time_averaged_mask if cfg.photometry is not None else ()
+    has_mean = any(time_averaged_mask)
+    s_mean = numpyro.sample("s_mean", dist.TruncatedNormal(0.05, 0.02, low=0.0)) if has_mean else None
     logl, sed_chi2_diagnostics = photometric_loglike(
         pred_fluxes=pred_fluxes,
         obs_fluxes=obs_fluxes,
@@ -2094,10 +2094,10 @@ def evaluate_photometric_state(
         band_floor_width=_photometry_band_values(cfg, "photometry_band_floor"),
         band_floor_replaces_variability=bool(getattr(cfg.likelihood, "photometry_band_floor_replaces_variability", False)),
         band_agn_width=_photometry_band_values(cfg, "photometry_band_agn_width"),
-        sdss_mean_mask=sdss_mean_mask,
-        s_sdss=s_sdss,
+        time_averaged_mask=time_averaged_mask,
+        s_mean=s_mean,
     )
-    if has_sdss or getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):
+    if has_mean or getattr(cfg.likelihood, "photometry_band_floor", None) or getattr(cfg.likelihood, "photometry_band_agn_width", None):
         for key in ("sigma_total_flux_width", "sigma_agn_template", "sigma_variability"):
             numpyro.deterministic(f"photometry_{key}", sed_chi2_diagnostics[key])
     numpyro.deterministic("photometry_sigma_total", sed_chi2_diagnostics["sigma_total"])

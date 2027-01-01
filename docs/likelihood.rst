@@ -160,14 +160,27 @@ catalog points than a Gaussian. Upper limits (``is_upper_limit``) use a one-side
 likelihood. With the host-capture model, the data are compared with the
 aperture-captured model flux (see :doc:`photometry`).
 
-When an SDSS flux (``u_sdss`` through ``z_sdss``) is marked
-``time_averaged=True``, a shared fractional
-width ``s_sdss`` multiplies the total model flux and is fitted with a Normal
-prior of mean 0.05 and standard deviation 0.02 truncated below at zero.
-The catalog error is added in quadrature. The SDSS width supersedes other
-systematic, AGN mismatch and epoch-variability terms for these measurements. Single-epoch or unmarked SDSS
-measurements keep the ordinary variance terms. The
-normalized likelihood and the plotted effective error use the fitted width.
+Mark each measurement averaged over multiple epochs with
+``PhotometryData.time_averaged``. All usable marked measurements in the fit
+share one fractional width ``s_mean``, regardless of passband. The prior
+is a normal distribution centered on 0.05 with standard deviation 0.02,
+truncated below at zero. A fit with no usable means has no such parameter.
+
+For a marked mean with total model flux :math:`F_i`, the term
+:math:`(s_{\rm mean} F_i)^2` replaces the usual systematics, AGN template
+mismatch and epoch variability contributions to the variance. The quoted
+uncertainty and other variance terms remain. The normalized likelihood,
+upper limits and residuals use the same scale. Ordinary measurements retain
+all their usual variance terms, including when observed in the same filter.
+
+Loading a historical posterior maps the original ``s_sdss`` draws to
+``s_mean`` and preserves their original scope. For those fits only marked
+SDSS rows used the width, or all five SDSS bands if the archive lacked
+temporal metadata. The loader restores an earlier fixed 5% SDSS width
+only if the saved settings explicitly specify that floor, zero AGN
+mismatch and no epoch variability for those bands. It warns that this
+width was fixed. Archives missing required width draws retain their
+samples. Regenerating their predictions requires the original model.
 
 The variance terms in `Full likelihood`_:
 

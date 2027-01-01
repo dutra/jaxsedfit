@@ -756,11 +756,11 @@ def test_residual_zoom_retains_clipped_measurements_in_statistic():
         plt.close(fig)
 
 
-def test_sdss_mixed_reconstructed_scale_uses_same_rows_as_fit():
+def test_mixed_reconstructed_scale_uses_same_rows_as_fit():
     from jaxsedfit.config import LikelihoodConfig
 
     config = types.SimpleNamespace(
-        photometry=PhotometryData(["g_sdss", "g_sdss"], [1., 1.], [0.1, 0.1], time_averaged=[True, False]),
+        photometry=PhotometryData(["W1", "W1"], [1., 1.], [0.1, 0.1], time_averaged=[True, False]),
         likelihood=LikelihoodConfig(variability_uncertainty=False, attenuation_model_uncertainty=False,
                                     lyman_break_uncertainty=False),
     )
@@ -768,7 +768,7 @@ def test_sdss_mixed_reconstructed_scale_uses_same_rows_as_fit():
         config=config,
         context=types.SimpleNamespace(filters=[types.SimpleNamespace(effective_wavelength=4800.)] * 2),
     )
-    pred = {"pred_fluxes": np.ones((1, 2)), "s_sdss": np.array([0.03]), "systematics_width": np.array([0.2])}
+    pred = {"pred_fluxes": np.ones((1, 2)), "s_mean": np.array([0.03]), "systematics_width": np.array([0.2])}
     np.testing.assert_allclose(_median_effective_variance(fitter, pred), 0.1**2 + np.square([0.03, 0.2]))
     pred["photometry_sigma_total"] = np.array([[0.25, 0.3]])
     np.testing.assert_allclose(_median_effective_variance(fitter, pred), np.square([0.25, 0.3]))

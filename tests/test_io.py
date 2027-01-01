@@ -24,7 +24,7 @@ def _stub_active_model_sites(monkeypatch):
     names = {
         "joint_reduced_chi2",
         "log_spectrum_scale",
-        "s_sdss",
+        "s_mean",
         "log_stellar_mass",
         "sed_reduced_chi2",
         "spectroscopy_reduced_chi2",
@@ -444,13 +444,15 @@ def test_old_sdss_posterior_without_width_preserves_stored_predictions(monkeypat
     with h5py.File(saved_path, "a") as h5f:
         h5f.create_group("predictive").create_dataset("pred_fluxes", data=stored)
     loaded = JAXSEDFit.load(saved_path)
-    assert "s_sdss" not in loaded.samples
+    assert "s_mean" not in loaded.samples
     np.testing.assert_array_equal(loaded.predict()["pred_fluxes"], stored)
-    with pytest.raises(ValueError, match="posterior lacks the SDSS photometric width"):
+    with pytest.raises(ValueError, match="posterior lacks the time-averaged photometric width"):
         loaded.predict(max_draws=1)
 
 
-def test_load_old_explicit_sdss_width(monkeypatch, tmp_path):
+@pytest.mark.parametrize("missing", [None, "photometry_band_floor", "photometry_band_agn_width",
+                                     "photometry_band_floor_replaces_variability"])
+def test_load_old_explicit_sdss_width(monkeypatch, tmp_path, missing):
     monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.03))
     cfg = _minimal_config()
     cfg.photometry.filter_names[0] = cfg.filters.curves[0].name = "g_sdss"
@@ -461,15 +463,21 @@ def test_load_old_explicit_sdss_width(monkeypatch, tmp_path):
     fitter.samples = {"log_stellar_mass": np.array([10.0, 10.2])}
     saved_path = fitter.save(tmp_path)
     # Current archives have explicit temporal semantics, even with fixed floors.
-    assert "s_sdss" not in JAXSEDFit.load(saved_path).samples
+    assert "s_mean" not in JAXSEDFit.load(saved_path).samples
     with h5py.File(saved_path, "r+") as f:
+        del f.attrs["time_averaged_width"]
         data = fitter._read_hdf5_node(f, "config")
         del data["photometry"]["time_averaged"]
+        if missing:
+            del data["likelihood"][missing]
         del f["config"]
         fitter._write_hdf5_node(f, "config", data)
+    if missing:
+        assert "s_mean" not in JAXSEDFit.load(saved_path).samples
+        return
     with pytest.warns(UserWarning, match="archived fixed SDSS width"):
         loaded = JAXSEDFit.load(saved_path)
-    np.testing.assert_array_equal(loaded.samples["s_sdss"], [0.05, 0.05])
+    np.testing.assert_array_equal(loaded.samples["s_mean"], [0.05, 0.05])
 
 
 
@@ -492,17 +500,17 @@ def test_archive_fixed_diagnostics_regenerate_from_draws(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("flags", [None, [False, True], [True, False]])
-def test_sdss_time_average_round_trip(monkeypatch, tmp_path, flags):
+def test_time_average_round_trip(monkeypatch, tmp_path, flags):
     monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.0))
     cfg = _minimal_config()
-    cfg.photometry = PhotometryData(["u_sdss", "i_sdss"], [1., 2.], [0.1, 0.1], time_averaged=flags)
+    cfg.photometry = PhotometryData(["u_sdss", "W1"], [1., 2.], [0.1, 0.1], time_averaged=flags)
     fit = JAXSEDFit(cfg)
     fit.samples = {"log_stellar_mass": np.array([10.0, 10.2])}
     if flags:
-        fit.samples["s_sdss"] = np.array([0.03, 0.07])
+        fit.samples["s_mean"] = np.array([0.03, 0.07])
     loaded = JAXSEDFit.load(fit.save(tmp_path))
     assert loaded.config.photometry.time_averaged == flags
-    assert ("s_sdss" in loaded.samples) == bool(flags)
+    assert ("s_mean" in loaded.samples) == bool(flags)
 
 
 @pytest.mark.parametrize("has_width, fixed", [(True, False), (True, True), (False, True), (False, False)])
@@ -513,10 +521,13 @@ def test_sdss_archive_without_temporal_metadata(monkeypatch, tmp_path, has_width
     fit = JAXSEDFit(cfg)
     fit.samples = {"log_stellar_mass": np.array([10., 10.2])}
     if has_width:
-        fit.samples["s_sdss"] = np.array([0.03, 0.07])
+        fit.samples["s_mean"] = np.array([0.03, 0.07])
     path = fit.save(tmp_path)
     with h5py.File(path, "r+") as f:
         data = fit._read_hdf5_node(f, "config")
+        del f.attrs["time_averaged_width"]
+        if has_width:
+            f.move("samples/s_mean", "samples/s_sdss")
         del data["photometry"]["time_averaged"]
         if fixed:
             data["likelihood"]["reference_photometry_floor"] = 0.1
@@ -526,7 +537,51 @@ def test_sdss_archive_without_temporal_metadata(monkeypatch, tmp_path, has_width
     np.testing.assert_array_equal(loaded.samples["log_stellar_mass"], fit.samples["log_stellar_mass"])
     assert loaded.config.photometry.time_averaged == ([True, False] if fixed or has_width else None)
     if has_width:
-        np.testing.assert_array_equal(loaded.samples["s_sdss"], fit.samples["s_sdss"])
+        np.testing.assert_array_equal(loaded.samples["s_mean"], fit.samples["s_mean"])
     elif fixed:
-        with pytest.raises(ValueError, match="posterior lacks the SDSS photometric width"):
+        with pytest.raises(ValueError, match="posterior lacks the time-averaged photometric width"):
+            loaded.predict(max_draws=1)
+
+
+@pytest.mark.parametrize("flags, expected", [(None, [True, True, False]), ([True, False, True], [True, False, False])])
+def test_legacy_width_preserves_original_scope_and_draws(monkeypatch, tmp_path, flags, expected):
+    monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.0))
+    cfg = _minimal_config()
+    cfg.photometry = PhotometryData(["g_sdss", "i_sdss", "W1"], [1.] * 3, [0.1] * 3, time_averaged=flags)
+    fit = JAXSEDFit(cfg)
+    widths = np.array([0.03, 0.07])
+    fit.samples = {"log_stellar_mass": np.array([10., 10.2]), "s_mean": widths}
+    path = fit.save(tmp_path)
+    with h5py.File(path, "r+") as f:
+        del f.attrs["time_averaged_width"]
+        f.move("samples/s_mean", "samples/s_sdss")
+        f.create_group("predictive")["s_sdss"] = widths
+        fit._write_hdf5_node(f, "summary", {"s_sdss": {"median": 0.05}})
+    loaded = JAXSEDFit.load(path)
+    assert loaded.config.photometry.time_averaged == expected
+    assert "s_sdss" not in loaded.samples
+    np.testing.assert_array_equal(loaded.samples["s_mean"], widths)
+    np.testing.assert_array_equal(loaded.predictive["s_mean"], widths)
+    assert loaded._saved_summary["s_mean"]["median"] == 0.05
+    with h5py.File(loaded.save(tmp_path / "resaved"), "r") as f:
+        assert f.attrs["time_averaged_width"] == "s_mean"
+        assert "s_sdss" not in f["samples"]
+        np.testing.assert_array_equal(f["samples"]["s_mean"], widths)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_marked_w1_archive_without_width(monkeypatch, tmp_path, legacy):
+    monkeypatch.setattr("jaxsedfit.fitting.core.build_model_context", lambda config: SimpleNamespace(mw_ebv=0.0))
+    cfg = _minimal_config()
+    cfg.photometry = PhotometryData(["W1"], [1.], [0.1], time_averaged=[True])
+    fit = JAXSEDFit(cfg)
+    fit.samples = {"log_stellar_mass": np.array([10., 10.2])}
+    path = fit.save(tmp_path)
+    if legacy:
+        with h5py.File(path, "r+") as f:
+            del f.attrs["time_averaged_width"]
+    loaded = JAXSEDFit.load(path)
+    assert loaded.config.photometry.time_averaged_mask == (not legacy,)
+    if not legacy:
+        with pytest.raises(ValueError, match="posterior lacks.*s_mean"):
             loaded.predict(max_draws=1)

@@ -52,9 +52,6 @@ class Observation:
         self.redshift_mode = mode
 
 
-SDSS_FILTERS = frozenset(f"{band}_sdss" for band in "ugriz")
-
-
 @dataclass
 class PhotometryData:
     """Observed photometric measurements and associated metadata.
@@ -75,7 +72,7 @@ class PhotometryData:
     and ``catalog`` only when the catalog flux semantics are not known.
 
     ``time_averaged`` marks measurements averaged across multiple epochs.
-    Only marked SDSS measurements use the shared mean-flux error model.
+    Marked measurements across all passbands use the shared mean-flux error model.
     """
     filter_names: Sequence[str]
     fluxes: Sequence[float]
@@ -87,16 +84,16 @@ class PhotometryData:
     time_averaged: Sequence[bool] | None = None
 
     @property
-    def sdss_mean_mask(self) -> tuple[bool, ...]:
-        """Identify usable SDSS time averages before tracing the model."""
+    def time_averaged_mask(self) -> tuple[bool, ...]:
+        """Identify usable time averages before tracing the model."""
         if self.time_averaged is None:
             return (False,) * len(self.filter_names)
         values = np.asarray(self.fluxes, dtype=float)
         errors = np.asarray(self.errors, dtype=float)
         valid = np.isfinite(values) & np.isfinite(errors) & (errors > 0)
         return tuple(
-            bool(averaged and name in SDSS_FILTERS and ok)
-            for name, averaged, ok in zip(self.filter_names, self.time_averaged, valid, strict=True)
+            bool(averaged and ok)
+            for averaged, ok in zip(self.time_averaged, valid, strict=True)
         )
 
     def validate(self) -> None:
@@ -657,7 +654,7 @@ class AGNConfig:
 @dataclass
 class LikelihoodConfig:
     """Likelihood and extra model-mismatch configuration."""
-    # Optional fixed photometric noise terms keyed by filter name outside SDSS mean fluxes:
+    # Optional fixed photometric noise terms keyed by filter name for measurements without time averaging:
     # - photometry_band_floor: fixed total-flux width w; the band's (w * model flux)^2 replaces the sampled
     #   systematics_width term there. Unlisted bands keep the sampled width and its prior.
     # - photometry_band_floor_replaces_variability: in the photometry_band_floor bands, also leave out the AGN
